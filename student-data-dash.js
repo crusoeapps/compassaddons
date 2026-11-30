@@ -28,6 +28,13 @@
 // class list. Every endpoint in this chain is one we've confirmed live
 // against your Compass instance.
 //
+// PAT/NAPLAN MODE: the "PAT/NAPLAN data" dropdown chooses "All selected cycles"
+// (previous behaviour) or "Most recent" (newest result per student and measure,
+// a later gap never hides an earlier value). Each value carries a citation
+// (year level, test or upload date, cycle) as `src` on its STUDENTS entry,
+// shown in the load summary and the copyable CSV. Date/year-level field names
+// are unverified (TODO #6).
+//
 // NAMES: student names are read automatically from the enrolment rows and the
 // result-line rows and merged per student (see extractName / mergeStudent).
 // The candidate name field names are unverified (TODO #5) -- run "Check data
@@ -317,6 +324,42 @@
   // TODO(unverified) #1: response shape (d.cycles[].measures[].cycleMeasureId/name,
   // d.cycles[].enrolments[].userId/results[]) is ASSUMED. Verify against a real
   // GetCyclesByCycleIds response before trusting PAT/NAPLAN values.
+  // "Most recent" mode (patMode === 'recent'): for each student and measure keep
+  // the value from the newest result that has one; each kept value carries its
+  // source (cycle, test date or upload date, year level) for citation.
+  // TODO(unverified) #6: the date and year-level field names read below
+  // (uploadDate/createdDate/modifiedDate on results; startDate/start/endDate and
+  // year/yearLevel on cycles) are guesses. "Check data shape" lists which exist.
+  var patMode = 'all';
+  function pick(o, keys) {
+    for (var i = 0; i < keys.length; i++) if (o && o[keys[i]] !== undefined && o[keys[i]] !== null && o[keys[i]] !== '') return o[keys[i]];
+    return null;
+  }
+  function parseWhen(v) {   // ISO string, "/Date(ms)/", or epoch ms -> ms or null
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var m = /\/Date\((-?\d+)/.exec(String(v));
+    var t = m ? parseInt(m[1], 10) : Date.parse(String(v));
+    return isNaN(t) ? null : t;
+  }
+  function sourceOf(cycle, r) {
+    var upload = parseWhen(pick(r, ['uploadDate', 'uploadedDate', 'createdDate', 'created', 'modifiedDate', 'dateModified', 'date']));
+    var cycleDate = parseWhen(pick(cycle, ['startDate', 'start', 'endDate', 'end', 'date']));
+    var cycleYear = parseInt(pick(cycle, ['year']), 10);
+    var yl = parseInt(String(pick(cycle, ['yearLevel', 'yearLevelName']) || '').replace(/\D/g, ''), 10);
+    var when = upload !== null ? upload : cycleDate;
+    return {
+      cycleId: pick(cycle, ['cycleId', 'id']), cycleName: pick(cycle, ['name', 'cycleName']) || '',
+      uploaded: upload !== null, when: when,
+      year: !isNaN(cycleYear) ? cycleYear : (when !== null ? new Date(when).getFullYear() : null),
+      yearLevel: isNaN(yl) ? null : yl
+    };
+  }
+  function isNewer(a, b) {  // is source a newer than source b
+    if (a.when !== null && b.when !== null && a.when !== b.when) return a.when > b.when;
+    if (a.year !== null && b.year !== null && a.year !== b.year) return a.year > b.year;
+    return (parseFloat(a.cycleId) || 0) > (parseFloat(b.cycleId) || 0);
+  }
   function parseCyclesResponse(response, out) {
     try {
       var cycles = response && response.d && response.d.cycles;
@@ -329,7 +372,14 @@
           out[uid] = out[uid] || {};
           (enrol.results || []).forEach(function (r) {
             var label = measureById[r.cycleMeasureId] || ('measure_' + r.cycleMeasureId);
-            out[uid][label] = classifyValue(r.value);
+            var entry = classifyValue(r.value);
+            entry.src = sourceOf(cycle, r);
+            var cur = out[uid][label];
+            if (patMode === 'recent' && cur) {
+              if (entry.status !== 'ok') return;                 // a gap never hides an older value
+              if (cur.status === 'ok' && !isNewer(entry.src, cur.src)) return;
+            }
+            out[uid][label] = entry;
           });
         });
       });
@@ -370,28 +420,54 @@
     patm: { exact: 'PAT Maths Scale score',   all: [/\bPAT\b/i, /math/i],    none: /NAPLAN/i },
     nn:   { exact: 'NAPLAN Numeracy',         all: [/NAPLAN/i, /numera/i],    none: null }
   };
-  function patValue(obj, field) {
+  function patValue(obj, field) { var e = patEntry(obj, field); return e ? e.value : null; }
+  function patEntry(obj, field) {
     var m = PAT_MATCH[field];
-    if (obj[m.exact] && obj[m.exact].value !== null) return obj[m.exact].value;
+    if (obj[m.exact] && obj[m.exact].value !== null) return obj[m.exact];
     var labels = Object.keys(obj).filter(function (l) {
       return obj[l] && obj[l].value !== null &&
         m.all.every(function (r) { return r.test(l); }) && !(m.none && m.none.test(l));
     }).sort(function (a, b) { return (/scale/i.test(b) ? 1 : 0) - (/scale/i.test(a) ? 1 : 0); });
-    return labels.length ? obj[labels[0]].value : null;
+    return labels.length ? obj[labels[0]] : null;
   }
 
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmtDate(t) { var d = new Date(t); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
+  // "Year 8 (tested 2025) · uploaded 12 Mar 2025". Year level is the cycle's own
+  // if Compass gives one, otherwise worked back from the student's current year.
+  function citeText(src, curYr) {
+    if (!src) return '';
+    var yl = src.yearLevel, est = false;
+    if (yl === null && curYr && src.year) {
+      var back = new Date().getFullYear() - src.year;
+      if (back >= 0 && curYr - back >= 1) { yl = curYr - back; est = true; }
+    }
+    var parts = [];
+    if (yl !== null) parts.push('Year ' + yl + (est ? ' (est.)' : ''));
+    if (src.when !== null) parts.push((src.uploaded ? 'uploaded ' : 'tested ') + fmtDate(src.when));
+    else if (src.year) parts.push(String(src.year));
+    if (src.cycleName) parts.push(src.cycleName);
+    return parts.join(' \u00b7 ');
+  }
   function buildStudentsArray(roster, patNaplanResults, tjResults) {
     return roster.map(function (s) {
       var pat = patNaplanResults[s.id] || {};
       var tj = tjResults[s.id] || {};
       function val(obj, key) { return obj[key] ? obj[key].value : null; }
+      // {a, g} plus src: where the value came from (ignored by the dashboard page).
+      function patM(field) {
+        var e = patEntry(pat, field);
+        var o = { a: e ? e.value : null, g: null };
+        if (e && e.src) o.src = citeText(e.src, s.yr);
+        return o;
+      }
       return {
         id: s.id, name: s.name, form: s.form, yr: s.yr, sch: 'Crusoe College',
-        patr:  { a: patValue(pat, 'patr'), g: null },
-        nr:    { a: patValue(pat, 'nr'), g: null },
-        nw:    { a: patValue(pat, 'nw'), g: null },
-        patm:  { a: patValue(pat, 'patm'), g: null },
-        nn:    { a: patValue(pat, 'nn'), g: null },
+        patr:   patM('patr'),
+        nr:     patM('nr'),
+        nw:     patM('nw'),
+        patm:   patM('patm'),
+        nn:     patM('nn'),
         etj:   { a: val(tj, 'etj'), g: null },
         etjw:  { a: val(tj, 'etjw'), g: null },
         etjsl: { a: val(tj, 'etjsl'), g: null },
@@ -432,8 +508,9 @@
   function readCycleInputs() {
     var tj = document.getElementById('lndash-tj').value.trim();
     var pat = document.getElementById('lndash-pat').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
-    saveCycleSettings({ tj: tj, pat: pat.join(',') });
-    return { tjCycleId: tj, patNaplanCycleIds: pat };
+    var mode = document.getElementById('lndash-patmode').value === 'recent' ? 'recent' : 'all';
+    saveCycleSettings({ tj: tj, pat: pat.join(','), mode: mode });
+    return { tjCycleId: tj, patNaplanCycleIds: pat, patMode: mode };
   }
 
   function buildOverlay() {
@@ -452,6 +529,8 @@
         '<label>Report cycle <select id="lndash-tj-pick" style="' + INP + 'max-width:200px;"><option value="">Loading cycles...</option></select></label>' +
         '<label>or ID <input id="lndash-tj" style="' + INP + 'width:70px;"></label>' +
         '<label>PAT/NAPLAN cycle IDs <input id="lndash-pat" placeholder="e.g. 101, 102" style="' + INP + 'width:160px;"></label>' +
+        '<label>PAT/NAPLAN data <select id="lndash-patmode" style="' + INP + '">' +
+          '<option value="all">All selected cycles</option><option value="recent">Most recent</option></select></label>' +
         '<button id="lndash-load" style="' + BTN + 'background:#1D4ED8;color:#fff;font-weight:600;">Load from Compass</button>' +
         '<button id="lndash-shape" style="' + BTN + 'background:#fff;color:#0F172A;border:1px solid #CBD5E1;">Check data shape</button>' +
         '<span style="color:#64748B;">PAT/NAPLAN cycle IDs: see "Selected Cycles" in a Compass Results Grid.</span>' +
@@ -462,8 +541,10 @@
     document.getElementById('lndash-tj').value = saved.tj || '';
     fillCyclePicker(saved.tj);
     document.getElementById('lndash-pat').value = saved.pat || '';
+    document.getElementById('lndash-patmode').value = saved.mode === 'recent' ? 'recent' : 'all';
     document.getElementById('lndash-close').onclick = function () { overlay.style.display = 'none'; };
     document.getElementById('lndash-load').onclick = runFullPull;
+    document.getElementById('lndash-patmode').onchange = function () { if (!pulling) runFullPull(); };
     document.getElementById('lndash-shape').onclick = runShapeCheck;
     return overlay;
   }
@@ -598,6 +679,7 @@
     if (!c.tjCycleId) { setStatus('Enter the report cycle ID first.'); return; }
     if (!c.patNaplanCycleIds.length) warn('No PAT/NAPLAN cycle IDs entered -- those columns will be empty.');
 
+    patMode = c.patMode;
     pulling = true;
     setBusy(true);
     setStatus('Discovering classes...');
@@ -611,11 +693,22 @@
       var studentsArray = buildStudentsArray(result.roster, result.patNaplanResults, result.tjResults);
       renderDashboard(studentsArray);
       setStatus(studentsArray.length + ' students loaded' + (result.failures.length ? ' (' + result.failures.length + ' class errors -- see console)' : ''));
-      showInfo('What loaded from Compass', loadSummary(studentsArray, result));
+      showInfo('What loaded from Compass', loadSummary(studentsArray, result), sourcesCsv(studentsArray));
     }).catch(function (e) {
       err('Full pull failed:', e);
       setStatus('Error -- see console');
     }).then(function () { pulling = false; setBusy(false); });
+  }
+
+  var PAT_FIELDS = [{ key: 'patr', label: 'PAT-R' }, { key: 'nr', label: 'NAPLAN Reading' }, { key: 'nw', label: 'NAPLAN Writing' },
+                    { key: 'patm', label: 'PAT Maths' }, { key: 'nn', label: 'NAPLAN Numeracy' }];
+  function sourcesCsv(studentsArray) {
+    function q(v) { v = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+    var rows = [['Name', 'Form', 'Measure', 'Result', 'Source (year level / date / cycle)']];
+    studentsArray.forEach(function (s) {
+      PAT_FIELDS.forEach(function (f) { var x = s[f.key]; if (x && x.a !== null) rows.push([s.name, s.form, f.label, x.a, x.src || '']); });
+    });
+    return rows.map(function (r) { return r.map(q).join(','); }).join('\n');
   }
 
   // Counts only -- no names or values -- so staff can see which sources worked.
@@ -631,6 +724,14 @@
       'PAT/NAPLAN -- PAT-R ' + count('patr') + ', PAT Maths ' + count('patm') + ', NAPLAN Reading ' + count('nr') + ', Writing ' + count('nw') + ', Numeracy ' + count('nn'),
       'Class errors: ' + result.failures.length + (result.failures.length ? ' (see console)' : '')
     ];
+    lines.push('PAT/NAPLAN mode: ' + (patMode === 'recent' ? 'Most recent result per student (cited below)' : 'All selected cycles'));
+    PAT_FIELDS.forEach(function (f) {
+      var tally = {};
+      studentsArray.forEach(function (s) { var x = s[f.key]; if (x && x.a !== null && x.src) tally[x.src] = (tally[x.src] || 0) + 1; });
+      var keys = Object.keys(tally).sort(function (a, b) { return tally[b] - tally[a]; });
+      if (keys.length) lines.push(f.label + ' sources: ' + keys.slice(0, 6).map(function (k) { return tally[k] + ' x ' + k; }).join(' | ') + (keys.length > 6 ? ' | +' + (keys.length - 6) + ' more' : ''));
+    });
+    lines.push('"Copy" below gives every student\'s PAT/NAPLAN source (year level / upload date) as CSV. It contains names: handle accordingly.');
     var found = Object.keys(labels);
     if (found.length) {
       lines.push('PAT/NAPLAN measure names Compass returned (' + found.length + '): ' + found.join(' | '));
@@ -694,6 +795,13 @@
     return out;
   }
 
+  function fieldReport(row, keys) {
+    if (!row || typeof row !== 'object') return 'no sample';
+    var out = {};
+    keys.forEach(function (k) { if (k in row) out[k] = typeof row[k]; });
+    return out;
+  }
+
   function runShapeCheck() {
     var c = readCycleInputs();
     if (!c.tjCycleId) { setStatus('Enter the report cycle ID first.'); return; }
@@ -742,6 +850,12 @@
             collectLabels(r, 'cyclesResp', '', blocked, labels);
             report.GetCyclesByCycleIds = shapeOf(r, 'cyclesResp', '', blocked);
             report.GetCyclesByCycleIds_allLabels = Object.keys(labels);
+            var cy0 = r && r.d && r.d.cycles && r.d.cycles[0];
+            var en0 = cy0 && cy0.enrolments && cy0.enrolments[0];
+            report.DateFields = {
+              cycle: fieldReport(cy0, ['startDate', 'start', 'endDate', 'end', 'date', 'year', 'yearLevel', 'yearLevelName', 'cycleId', 'id']),
+              result: fieldReport(en0 && en0.results && en0.results[0], ['uploadDate', 'uploadedDate', 'createdDate', 'created', 'modifiedDate', 'dateModified', 'date'])
+            };
           }).catch(function (e) { report.GetCyclesByCycleIds = 'ERROR: ' + e.message; }));
         } else {
           report.GetCyclesByCycleIds = 'skipped -- enter PAT/NAPLAN cycle IDs to include it';
