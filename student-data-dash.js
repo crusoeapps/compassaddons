@@ -28,6 +28,11 @@
 // class list. Every endpoint in this chain is one we've confirmed live
 // against your Compass instance.
 //
+// NAMES: student names are read automatically from the enrolment rows and the
+// result-line rows and merged per student (see extractName / mergeStudent).
+// The candidate name field names are unverified (TODO #5) -- run "Check data
+// shape" to see which are present. Names are never logged or stored.
+//
 // TODO(unverified) -- search "TODO(unverified)" for each site. Do not guess;
 // each needs real data from the data leader before it can be fixed:
 //   1. parseCyclesResponse() assumes response.d.cycles[] (with measures[] and
@@ -188,9 +193,54 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Names. Read from every response that carries them (enrolment rows and
+  // result-line rows) and merged per student id, keeping the best one found.
+  // TODO(unverified) #5: the candidate name field names below are not yet
+  // confirmed against real Compass responses. "Check data shape" reports which
+  // of them are present (names of fields only, never values).
+  // Names live in memory only: never logged, never stored.
+  // ---------------------------------------------------------------------------
+  var NAME_FIELDS = ['nameFirstLastPref', 'preferredName', 'prefName', 'firstName', 'lastName', 'surname',
+                     'displayName', 'fullName', 'name', 'nameLastFirst'];
+  function cleanName(str) {
+    var n = String(str === null || str === undefined ? '' : str).replace(/\s+/g, ' ').trim();
+    var m = /^([^,]+),\s*(.+)$/.exec(n);   // "Last, First" -> "First Last"
+    return m ? (m[2].trim() + ' ' + m[1].trim()) : n;
+  }
+  // Returns { name, rank } or null. Higher rank = better source.
+  function extractName(row) {
+    if (!row || typeof row !== 'object') return null;
+    function str(k) { return typeof row[k] === 'string' ? row[k].trim() : ''; }
+    var n = cleanName(str('nameFirstLastPref'));
+    if (n) return { name: n, rank: 4 };
+    var first = str('preferredName') || str('prefName') || str('firstName');
+    var last = str('lastName') || str('surname');
+    if (first && last) return { name: cleanName(first + ' ' + last), rank: 3 };
+    n = cleanName(str('displayName') || str('fullName') || str('name'));
+    if (n && n.indexOf(' ') > -1) return { name: n, rank: 2 };
+    n = cleanName(str('nameLastFirst'));
+    if (n && n.indexOf(' ') > -1) return { name: n, rank: 2 };
+    n = cleanName(first || last || str('displayName') || str('fullName') || str('name'));
+    return n ? { name: n, rank: 1, first: first, last: last } : null;
+  }
+  // Merge a partial record into store[id]; never replace a better name with a worse one.
+  function mergeStudent(store, id, info) {
+    if (id === null || id === undefined) return;
+    var cur = store[id] || (store[id] = { id: id, name: '', nameRank: 0, form: null, yr: null });
+    if (info.name && info.rank > cur.nameRank) { cur.name = info.name; cur.nameRank = info.rank; }
+    // One source may have only a first name and another only a last name: join them.
+    if (info.first && !cur.first) cur.first = info.first;
+    if (info.last && !cur.last) cur.last = info.last;
+    if (cur.nameRank < 3 && cur.first && cur.last) { cur.name = cleanName(cur.first + ' ' + cur.last); cur.nameRank = 3; }
+    if (!cur.form && info.form) cur.form = info.form;
+    if (!cur.yr && info.yr) cur.yr = info.yr;
+  }
+
   // STEP 2: for each class, roster + PAT/NAPLAN + TJ.
   function pullEverything(classes, patNaplanCycleIds, tjCycleId, progressCb) {
     var allStudentsById = {};
+    var resultLineIds = {};   // only students confirmed by a result line become roster rows
     var patNaplanResults = {};
     var tjResults = {};
     var failures = [];
@@ -200,8 +250,13 @@
       return queueTask(function () {
         return getEnrolments(cls.activityId)
           .then(function (enrolResp) {
-            var uids = (enrolResp.d || []).map(function (s) { return s.uid; });
+            var enrolRows = enrolResp.d || [];
+            var uids = enrolRows.map(function (s) { return s.uid; });
             if (!uids.length) return;
+            enrolRows.forEach(function (row) {
+              var nm = extractName(row);
+              if (nm) mergeStudent(allStudentsById, row.uid, nm);
+            });
 
             var subPromises = [];
 
@@ -209,12 +264,13 @@
               getUserResultLines(uids).then(function (resp) {
                 var rows = (resp.d && resp.d.data) || resp.d || [];
                 rows.forEach(function (s) {
-                  allStudentsById[s.id] = {
-                    id: s.id,
-                    name: s.nameFirstLastPref || ((s.firstName || '') + ' ' + (s.lastName || '')),
+                  var nm = extractName(s) || {};
+                  resultLineIds[s.id] = true;
+                  mergeStudent(allStudentsById, s.id, {
+                    name: nm.name, rank: nm.rank || 0, first: nm.first, last: nm.last,
                     form: s.formGroup,
                     yr: parseInt((s.yearLevelName || '').replace(/\D/g, '')) || null
-                  };
+                  });
                 });
               }).catch(function (e) { failures.push({ type: 'roster', activityCode: cls.activityCode, error: e }); })
             );
@@ -248,7 +304,13 @@
     return Promise.all(jobs).then(function () {
       log('Pull complete:', Object.keys(allStudentsById).length, 'students,', failures.length, 'failures.');
       if (failures.length) warn('Failures:', failures);
-      return { roster: Object.values(allStudentsById), patNaplanResults: patNaplanResults, tjResults: tjResults, failures: failures };
+      var roster = Object.keys(allStudentsById).filter(function (id) { return resultLineIds[id]; })
+        .map(function (id) { return allStudentsById[id]; });
+      var namesMissing = 0;
+      roster.forEach(function (st) {
+        if (!st.name) { st.name = 'Student ' + st.id; namesMissing++; }
+      });
+      return { roster: roster, namesMissing: namesMissing, patNaplanResults: patNaplanResults, tjResults: tjResults, failures: failures };
     });
   }
 
@@ -564,7 +626,7 @@
       Object.keys(result.patNaplanResults[uid]).forEach(function (l) { labels[l] = true; });
     });
     var lines = [
-      'Students: ' + studentsArray.length,
+      'Students: ' + studentsArray.length + (result.namesMissing ? ' (' + result.namesMissing + ' with no name found in Compass -- shown as "Student <id>")' : ''),
       'Teacher judgements -- Reading ' + count('etj') + ', Writing ' + count('etjw') + ', Speaking ' + count('etjsl') + ', Maths ' + count('mtj'),
       'PAT/NAPLAN -- PAT-R ' + count('patr') + ', PAT Maths ' + count('patm') + ', NAPLAN Reading ' + count('nr') + ', Writing ' + count('nw') + ', Numeracy ' + count('nn'),
       'Class errors: ' + result.failures.length + (result.failures.length ? ' (see console)' : '')
@@ -624,6 +686,14 @@
     return str.split(/[\s,]+/).some(function (w) { return w.length >= 3 && blocked[w.toLowerCase()]; });
   }
 
+  // Which candidate name fields exist on a sample row: field names and types only.
+  function nameFieldReport(row) {
+    if (!row || typeof row !== 'object') return 'no sample row';
+    var out = {};
+    NAME_FIELDS.forEach(function (k) { if (k in row) out[k] = typeof row[k] === 'string' ? (row[k] ? 'string' : 'empty string') : typeof row[k]; });
+    return out;
+  }
+
   function runShapeCheck() {
     var c = readCycleInputs();
     if (!c.tjCycleId) { setStatus('Enter the report cycle ID first.'); return; }
@@ -654,7 +724,13 @@
         collectStrings(enrol, blocked);
         report.GetEnrolmentsByActivityId = shapeOf(enrol, 'enrolments', '', blocked);
         var uids = (enrol.d || []).map(function (s) { return s.uid; }).slice(0, 5);
+        report.NameFields_enrolments = nameFieldReport((enrol.d || [])[0]);
         var jobs = [
+          getUserResultLines(uids).then(function (r) {
+            collectStrings(r, blocked);
+            var rows = (r && r.d && r.d.data) || (r && r.d) || [];
+            report.NameFields_resultLines = nameFieldReport(Array.isArray(rows) ? rows[0] : null);
+          }).catch(function (e) { report.NameFields_resultLines = 'ERROR: ' + e.message; }),
           getReportReviewerBlob(a.id, c.tjCycleId).then(function (r) {
             collectStrings(((r && r.d && r.d.entities) || []).map(function (e) { return e.name || e.displayName || ''; }), blocked);
             report.GetReportReviewerBlob = shapeOf(r, 'blob', '', blocked);
