@@ -1,4 +1,4 @@
-// Current version at 21 June 2026
+// Current version at 30 November 2026
 $(document).ready(function() {
 
   if (!window.single) {
@@ -799,9 +799,8 @@ $(document).ready(function() {
 
       // ── Excellence & Endeavour panel ──
       // Sits below the two issue groups since it's a recommendation list,
-      // not an issue list. GPA comes from the Progress Report only (per
-      // school decision — Andrew's original "Work Habits" fallback is
-      // deliberately NOT used here).
+      // not an issue list. GPA is the overall GPA (same as the Advisory Rubric
+      // Calculator); the exam must be finished — see the rules below.
       var excendPanel = $('<div>').addClass('rc-excend-panel').appendTo(actBody)
       var excendHdr   = $('<div>').addClass('rc-excend-hdr').appendTo(excendPanel)
       $('<span>').text('🏆 Excellence & Endeavour').appendTo(excendHdr)
@@ -841,134 +840,140 @@ $(document).ready(function() {
 
       actDiv.data('rerender', renderIssues)
 
-      // ── Excellence & Endeavour calculation (Andrew's original grade-
-      //    collection pattern, school's GPA/submission rules layered on top) ──
+      // ── Excellence & Endeavour calculation ──
       //
-      // Andrew's original loadReports loops through every result line on
-      // the Semester Report ONCE per student, collecting any line named
-      // "Overall Assessment", "Performance", or "Grading: Achievement"
-      // into a list (a report can have several of these — one per task/
-      // subject area). Separately, ANY result anywhere on the report
-      // (not just those three names) showing "Not Assessed" or "Not
-      // Submitted" disqualifies the student outright — this is Andrew's
-      // "en" flag.
-      //
-      // EXCELLENCE — ALL of:
-      //   1. Progress Report GPA for this subject ≥ 3.75
-      //   2. No result anywhere on the report is "Not Assessed"/"Not Submitted"
-      //   3. EVERY task submissionStatus is exactly 3 (on time)
-      //   4. EVERY task has a grade actually entered (results.length > 0)
-      //   5. EVERY collected grade value is "Working Above Expected Level"
-      //      OR "Working Well Above Expected Level"
+      // Rules (Semester awards):
       //
       // ENDEAVOUR — ALL of:
-      //   1. Progress Report GPA for this subject ≥ 3.75
-      //   2. No result anywhere on the report is "Not Assessed"/"Not Submitted"
-      //   3. EVERY task is submitted (status 3 on time, OR 4 late)
-      //   4. EVERY task has a grade actually entered (results.length > 0)
+      //   1. Overall GPA ≥ 3.75. This is the SAME GPA the Advisory Rubric
+      //      Calculator shows: the latest cycle score from
+      //      Gpa.svc/GetOverallGraphData (see getOverallGPA below).
+      //   2. EVERY task in this cycle is submitted (status 3 on time or 4
+      //      late). Exam tasks are the exception: Compass exams usually have
+      //      no online submission, so an exam is "finished" when a result is
+      //      entered and it isn't Absent / Not Assessed / Not Submitted.
+      //   3. EVERY task has a grade actually entered (results.length > 0).
+      //   4. No result anywhere on the report is "Not Assessed"/"Not
+      //      Submitted" (Andrew's "en" flag), and no exam result is "Absent".
       //
-      // Grades are stored per student (not just a true/false pass) so they
-      // can be printed next to GPA in the output — abbreviated the same
-      // way Andrew's original did (e.g. "Working Well Above Expected
-      // Level" -> "WWAEL"), with the full text available on hover.
+      // EXCELLENCE — ALL of the Endeavour rules PLUS:
+      //   5. EVERY collected grade value ("Overall Assessment",
+      //      "Performance", "Grading: Achievement") is "Working Above
+      //      Expected Level" or "Working Well Above Expected Level".
       //
-      // Rule 4 (allGradesEntered) is the one that matters most in
-      // practice: a student can look perfect on paper (high GPA, good
-      // grade, all submitted) but still be missing a result on one
-      // individual task — that alone disqualifies them from any award
-      // until the missing grade is entered.
+      // A student can only receive one award: Excellence is checked first,
+      // then Endeavour. Grades are kept per student so they can be printed
+      // next to GPA (abbreviated, e.g. "WWAEL", full text on hover).
       //
-      // A student can only receive one award — Excellence is checked first;
-      // if they don't qualify for Excellence, Endeavour is checked next.
-      function processExcellenceEndeavour(results, taskData, cycleId) {
-        if (!currentProgressCycleId) {
-          excendCounts.text('No Progress Report cycle found')
-          return
-        }
-        var GPAcycleId = currentProgressCycleId
+      // Limitation: Reports Check works one class at a time, so this checks
+      // the tasks of THIS class only. A student must also be checked in each
+      // of their other classes before an award is confirmed.
 
-        // Build userId -> { allOnTime, allSubmitted, allGradesEntered } from Learning Task data.
-        // allGradesEntered is the missing piece that let students through with
-        // an empty grade on one task (e.g. Sophie Wardell missing KAT 2) — an
-        // award should never be granted if any task has no result entered.
+      // Same exam test as the Advisory Rubric Calculator: "exam"/"examination"
+      // as a whole word in the task name (so not "example").
+      function isExamTask(t) {
+        return /\bexam(s|ination|inations)?\b/i.test((t && t.name) || '')
+      }
+
+      // Overall GPA, cached per student so a student in several classes is
+      // only fetched once. Resolves to the latest cycle score, or null.
+      var overallGpaCache = {}
+      function getOverallGPA(userId) {
+        if (!overallGpaCache[userId]) {
+          var d = $.Deferred()
+          $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
+            data: JSON.stringify({ userId: userId }),
+            contentType: 'application/json', type: 'POST'
+          }).done(function(r) {
+            var list = r && r.d
+            var last = list && list.length ? list[list.length - 1].score : null
+            d.resolve(typeof last === 'number' ? last : null)
+          }).fail(function() { d.resolve(null) })
+          overallGpaCache[userId] = d.promise()
+        }
+        return overallGpaCache[userId]
+      }
+
+      function processExcellenceEndeavour(results, taskData, cycleId) {
+        // userId -> { allSubmitted, allGradesEntered, examFinished }
         var submissionByStudent = {}
         // Cycle-scoped: without this, another semester's unsubmitted tasks
-        // set allOnTime/allGradesEntered false and disqualify everyone.
+        // would disqualify everyone (see tasksForCycle).
         var cycleTasks = tasksForCycle(taskData, cycleId)
-        if (cycleTasks.length) {
-          $.each(cycleTasks, function() {
-            $.each(this.students, function() {
-              var uid = this.userId
-              if (!submissionByStudent[uid]) {
-                submissionByStudent[uid] = { allOnTime: true, allSubmitted: true, allGradesEntered: true }
-              }
-              var rec = submissionByStudent[uid]
-              if (this.submissionStatus !== 3) rec.allOnTime = false
-              if (this.submissionStatus !== 3 && this.submissionStatus !== 4) rec.allSubmitted = false
-              if (!this.results || !this.results.length) rec.allGradesEntered = false
-            })
+        var classHasExam = cycleTasks.some(isExamTask)
+        $.each(cycleTasks, function() {
+          var exam = isExamTask(this)
+          $.each(this.students, function() {
+            var uid = this.userId
+            if (!submissionByStudent[uid]) {
+              submissionByStudent[uid] = { allSubmitted: true, allGradesEntered: true, examFinished: true }
+            }
+            var rec = submissionByStudent[uid]
+            var hasResult = !!(this.results && this.results.length)
+            if (!hasResult) rec.allGradesEntered = false
+            if (exam) {
+              // Exams: finished = result entered. Submission status ignored.
+              if (!hasResult) rec.examFinished = false
+            } else if (this.submissionStatus !== 3 && this.submissionStatus !== 4) {
+              rec.allSubmitted = false
+            }
           })
-        }
+        })
 
-        getGPA(activityId, GPAcycleId).always(function(gpas) {
+        var candidates = []
+        $.each(results.d.entities, function() {
+          var studentName = this.name
+          var studentId   = this.id
+
+          // Collect every grade line ("Overall Assessment", "Performance",
+          // "Grading: Achievement"); a report can have several.
+          var gradeValues = []
+          var hasFailingGrade = false // any result Not Assessed/Not Submitted
+          var examAbsent = false      // an exam result marked Absent
+
+          $.each(this.results, function() {
+            if (this.name == "Overall Assessment" || this.name == "Performance" || this.name == "Grading: Achievement") {
+              gradeValues.push(this.displayValue)
+            }
+            if (this.displayValue == "Not Assessed" || this.displayValue == "Not Submitted") {
+              hasFailingGrade = true
+            }
+            if (this.displayValue == "Absent" && /exam/i.test((this.itemName || '') + ' ' + (this.name || ''))) {
+              examAbsent = true
+            }
+          })
+
+          if (hasFailingGrade || examAbsent) return // disqualifies from any award
+
+          var sub = submissionByStudent[studentId] || { allSubmitted: false, allGradesEntered: false, examFinished: false }
+          if (!(sub.allSubmitted && sub.allGradesEntered && sub.examFinished && gradeValues.length > 0)) return
+
+          // Excellence needs every grade to be Working Above / Well Above.
+          var allExcellenceGrade = gradeValues.every(function(g) {
+            return g === "Working Above Expected Level" || g === "Working Well Above Expected Level"
+          })
+          candidates.push({ id: studentId, name: studentName, grades: gradeValues, excellence: allExcellenceGrade })
+        })
+
+        // Only students who pass everything else need a GPA lookup.
+        $.when.apply($, candidates.map(function(c) { return getOverallGPA(c.id) })).always(function() {
+          var gpas = candidates.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
           var excellenceNames = []
           var endeavourNames  = []
+          var noGpa = 0
 
-          $.each(results.d.entities, function() {
-            var studentName = this.name
-            var studentId   = this.id
-
-            // Andrew's original pattern: loop through EVERY result line on
-            // the report once. Any line named "Overall Assessment",
-            // "Performance", or "Grading: Achievement" is a grade we care
-            // about for Excellence/Endeavour — a report can have several
-            // of these (one per task/subject area), so we collect them all
-            // into gradeValues rather than only keeping the last one seen.
-            var gradeValues = []
-            var hasFailingGrade = false // true if ANY result anywhere is Not Assessed/Not Submitted
-
-            $.each(this.results, function() {
-              if (this.name == "Overall Assessment" || this.name == "Performance" || this.name == "Grading: Achievement") {
-                gradeValues.push(this.displayValue)
-              }
-              if (this.displayValue == "Not Assessed" || this.displayValue == "Not Submitted") {
-                hasFailingGrade = true
-              }
-            })
-
-            var gp  = loadGPA(gpas, studentId)
-            var gpa = gp.length ? (gp.reduce((a, b) => a + b) / gp.length) : null
-            if (gpa === null || gpa < 3.75) return // doesn't meet the GPA bar for either award
-            if (hasFailingGrade) return // Andrew's "en" flag — disqualifies from any award
-
-            var sub = submissionByStudent[studentId] || { allOnTime: false, allSubmitted: false, allGradesEntered: false }
-
-            // ── Excellence check ──
-            // EVERY collected grade value must be "Working Above" or
-            // "Working Well Above" — a single weaker grade disqualifies
-            // the student from Excellence, even if every other one is strong.
-            var allExcellenceGrade = gradeValues.length > 0 && gradeValues.every(function(g) {
-              return g === "Working Above Expected Level" || g === "Working Well Above Expected Level"
-            })
-            if (sub.allOnTime && sub.allGradesEntered && allExcellenceGrade) {
-              excellenceNames.push({ name: studentName, gpa: gpa, grades: gradeValues })
-              return // already awarded Excellence, don't also check Endeavour
-            }
-
-            // ── Endeavour check ──
-            // Same GPA/submission bar as Excellence, but no grade-quality
-            // requirement beyond having no failing grade (already checked
-            // above via hasFailingGrade).
-            if (sub.allSubmitted && sub.allGradesEntered && gradeValues.length > 0) {
-              endeavourNames.push({ name: studentName, gpa: gpa, grades: gradeValues })
-            }
+          candidates.forEach(function(c, i) {
+            var gpa = gpas[i]
+            if (typeof gpa !== 'number') { noGpa++; return }
+            if (gpa < 3.75) return
+            var rec = { name: c.name, gpa: gpa, grades: c.grades }
+            if (c.excellence) excellenceNames.push(rec)
+            else endeavourNames.push(rec)
           })
 
           excendCounts.text(`${excellenceNames.length} Excellence, ${endeavourNames.length} Endeavour`)
 
-          // Abbreviate grade text the same way Andrew's original did —
-          // e.g. "Working Well Above Expected Level" -> "WWAEL" — so the
-          // display stays compact even with several grades per student.
+          // Abbreviate grade text, e.g. "Working Well Above Expected Level" -> "WWAEL"
           function abbreviate(text) {
             var matches = text.match(/\b([A-Z])/g)
             return matches ? matches.join('') : text
@@ -989,6 +994,12 @@ $(document).ready(function() {
           if (endeavourNames.length)  renderAwardRow('Endeavour',  'endeavour',  endeavourNames)
           if (!excellenceNames.length && !endeavourNames.length) {
             $('<div>').addClass('rc-summary-empty').text('No students currently qualify').appendTo(excendBody)
+          }
+          if (!classHasExam) {
+            $('<div>').addClass('rc-summary-empty').text('No exam task found in this class: the exam could not be checked').appendTo(excendBody)
+          }
+          if (noGpa) {
+            $('<div>').addClass('rc-summary-empty').text(`${noGpa} student${noGpa !== 1 ? 's' : ''} passed the task checks but have no GPA in Compass`).appendTo(excendBody)
           }
         })
       }
