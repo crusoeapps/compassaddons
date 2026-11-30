@@ -273,6 +273,7 @@
                 rows.forEach(function (s) {
                   var nm = extractName(s) || {};
                   resultLineIds[s.id] = true;
+                  if (patMode === 'recent' && !patNaplanCycleIds.length) parseResultLineScores(s, patNaplanResults);
                   mergeStudent(allStudentsById, s.id, {
                     name: nm.name, rank: nm.rank || 0, first: nm.first, last: nm.last,
                     form: s.formGroup,
@@ -360,6 +361,39 @@
     if (a.year !== null && b.year !== null && a.year !== b.year) return a.year > b.year;
     return (parseFloat(a.cycleId) || 0) > (parseFloat(b.cycleId) || 0);
   }
+  function addResult(out, uid, label, entry) {
+    out[uid] = out[uid] || {};
+    var cur = out[uid][label];
+    if (patMode === 'recent' && cur) {
+      if (entry.status !== 'ok') return;                 // a gap never hides an older value
+      if (cur.status === 'ok' && !isNewer(entry.src, cur.src)) return;
+    }
+    out[uid][label] = entry;
+  }
+  // "Most recent" with no cycle IDs entered: take PAT/NAPLAN scores from the
+  // result lines already fetched for the roster (the Results Grid source).
+  // TODO(unverified) #7: the shape of these rows is not confirmed. This looks
+  // for any list inside a row whose items have a label (name/itemName/...) and a
+  // value (value/result/score/...); only labels that look like PAT or NAPLAN
+  // measures are kept (patValue filters them). "Check data shape" reports the
+  // row structure so this can be pinned down.
+  var LINE_LABEL_KEYS = ['name', 'itemName', 'measureName', 'cycleMeasureName', 'columnName', 'heading', 'label'];
+  var LINE_VALUE_KEYS = ['value', 'result', 'score', 'scaleScore', 'displayValue'];
+  function parseResultLineScores(row, out) {
+    var uid = row && row.id;
+    if (uid === undefined || uid === null) return;
+    (function walk(node, ctx, depth) {
+      if (!node || typeof node !== 'object' || depth > 4) return;
+      if (Array.isArray(node)) { node.forEach(function (x) { walk(x, ctx, depth + 1); }); return; }
+      var label = pick(node, LINE_LABEL_KEYS), val = pick(node, LINE_VALUE_KEYS);
+      if (typeof label === 'string' && val !== null && typeof val !== 'object' && /PAT|NAPLAN/i.test(label)) {
+        var entry = classifyValue(val);
+        entry.src = sourceOf(ctx, node);
+        addResult(out, uid, label, entry);
+      }
+      Object.keys(node).forEach(function (k) { if (node[k] && typeof node[k] === 'object') walk(node[k], node, depth + 1); });
+    })(row, row, 0);
+  }
   function parseCyclesResponse(response, out) {
     try {
       var cycles = response && response.d && response.d.cycles;
@@ -374,12 +408,7 @@
             var label = measureById[r.cycleMeasureId] || ('measure_' + r.cycleMeasureId);
             var entry = classifyValue(r.value);
             entry.src = sourceOf(cycle, r);
-            var cur = out[uid][label];
-            if (patMode === 'recent' && cur) {
-              if (entry.status !== 'ok') return;                 // a gap never hides an older value
-              if (cur.status === 'ok' && !isNewer(entry.src, cur.src)) return;
-            }
-            out[uid][label] = entry;
+            addResult(out, uid, label, entry);
           });
         });
       });
@@ -677,7 +706,10 @@
     if (pulling) return;
     var c = readCycleInputs();
     if (!c.tjCycleId) { setStatus('Enter the report cycle ID first.'); return; }
-    if (!c.patNaplanCycleIds.length) warn('No PAT/NAPLAN cycle IDs entered -- those columns will be empty.');
+    if (!c.patNaplanCycleIds.length) {
+      if (c.patMode === 'recent') warn('No PAT/NAPLAN cycle IDs entered -- using the most recent scores found in the result lines.');
+      else warn('No PAT/NAPLAN cycle IDs entered -- those columns will be empty.');
+    }
 
     patMode = c.patMode;
     pulling = true;
@@ -838,6 +870,15 @@
             collectStrings(r, blocked);
             var rows = (r && r.d && r.d.data) || (r && r.d) || [];
             report.NameFields_resultLines = nameFieldReport(Array.isArray(rows) ? rows[0] : null);
+            var labelsSeen = {};
+            // Labels only from lists nested inside a row (never a row's own top-level fields, which hold the student's name).
+            (Array.isArray(rows) ? rows.slice(0, 3) : []).forEach(function (row) {
+              Object.keys(row || {}).forEach(function (k) {
+                if (row[k] && typeof row[k] === 'object') collectLabels(row[k], 'resultLines.measure.' + k, k, blocked, labelsSeen);
+              });
+            });
+            report.ResultLines_structure = shapeOf(Array.isArray(rows) ? rows.slice(0, 1) : rows, 'resultLines', '', blocked);
+            report.ResultLines_allLabels = Object.keys(labelsSeen);
           }).catch(function (e) { report.NameFields_resultLines = 'ERROR: ' + e.message; }),
           getReportReviewerBlob(a.id, c.tjCycleId).then(function (r) {
             collectStrings(((r && r.d && r.d.entities) || []).map(function (e) { return e.name || e.displayName || ''; }), blocked);
