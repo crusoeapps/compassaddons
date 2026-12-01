@@ -35,25 +35,49 @@
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
   }
 
-  var roster = null
-  function loadRoster() {
-    if (roster) return Promise.resolve(roster)
-    // Same request the Birthdays tool makes: current students only.
+  // One page of the school's student list. searchString filters on Compass's side.
+  var PAGE = 500
+  function fetchPeople(searchString, page) {
     return post('/Services/UserRecords.svc/GetAllPeopleThin', {
       advancedFilterString: JSON.stringify({ yearLevels: [], formGroups: [], userHouses: [], userStatuses: [1], userRoles: [1],
-        searchString: '', authModes: [], customFlags: [], contactNumber: '', addressString: '', googlePlace: false }),
-      page: 1, start: 0, limit: 3000,
+        searchString: searchString || '', authModes: [], customFlags: [], contactNumber: '', addressString: '', googlePlace: false }),
+      page: page, start: (page - 1) * PAGE, limit: PAGE,
       sort: JSON.stringify([{ property: 'username', direction: 'ASC' }]),
       filter: '[{"value":null}]'
     }).then(function (res) {
-      var list = (res && res.d && res.d.data) || []
-      roster = list.map(function (p) {
-        // TODO(unverified) #1: the id field name on GetAllPeopleThin rows. Birthdays
-        // only reads displayName / form group, so `id` is a best guess.
-        var id = p.id != null ? p.id : (p.userId != null ? p.userId : p.uid)
-        return { id: id, name: String(p.displayName || '').trim(), form: p.currentOrganisationFormGroup || '' }
-      }).filter(function (p) { return p.id != null && p.name })
-      if (!roster.length) throw new Error('No students came back from Compass (the student list may use different field names).')
+      var d = res && res.d
+      return { rows: (d && d.data) || [], total: d && typeof d.total === 'number' ? d.total : null }
+    })
+  }
+  function toStudent(p) {
+    // TODO(unverified) #1: the id field name on GetAllPeopleThin rows. Birthdays
+    // only reads displayName / form group, so `id` is a best guess.
+    var id = p.id != null ? p.id : (p.userId != null ? p.userId : p.uid)
+    var shown = String(p.displayName || '').trim()
+    // Searchable text also includes any first/last/preferred name fields Compass sends.
+    var extra = [p.firstName, p.lastName, p.preferredName, p.username, p.name].filter(Boolean).join(' ')
+    return { id: id, name: shown || extra.trim(), search: (shown + ' ' + extra).trim(), form: p.currentOrganisationFormGroup || '' }
+  }
+
+  // Every current student, fetched page by page (Compass may cap one page).
+  var roster = null
+  function loadRoster() {
+    if (roster) return Promise.resolve(roster)
+    var all = [], seen = {}
+    function next(page) {
+      return fetchPeople('', page).then(function (r) {
+        var added = 0
+        r.rows.forEach(function (p) {
+          var st = toStudent(p), key = String(st.id)
+          if (st.id != null && st.name && !seen[key]) { seen[key] = 1; all.push(st); added++ }
+        })
+        var more = r.rows.length && added && page < 40 && (r.total == null ? r.rows.length >= PAGE : all.length < r.total)
+        return more ? next(page + 1) : all
+      })
+    }
+    return next(1).then(function (list) {
+      if (!list.length) throw new Error('No students came back from Compass (the student list may use different field names).')
+      roster = list
       return roster
     })
   }
@@ -187,13 +211,30 @@
     out.appendChild(el('div', 'padding:8px 10px;border-radius:8px;background:' + (bad ? '#fef2f2;color:#b3261e' : '#f3f4f6'), text))
   }
   function tokens(s) { return s.toLowerCase().replace(/[,.'’\-]/g, ' ').split(/\s+/).filter(Boolean) }
-  function find(q) {
+  function matchIn(list, q) {
     var qt = tokens(q)
     if (!qt.length) return []
-    return roster.filter(function (p) {
-      var nt = tokens(p.name)
+    return list.filter(function (p) {
+      var nt = tokens(p.search || p.name)
       return qt.every(function (t) { return nt.some(function (n) { return n.indexOf(t) === 0 }) })
     }).sort(function (a, b) { return a.name.localeCompare(b.name) })
+  }
+  // Search the loaded list; if nobody matches, ask Compass to search for the name
+  // (the list may be incomplete), trying the whole name and then each word.
+  function find(q) {
+    var local = matchIn(roster, q)
+    if (local.length) return Promise.resolve(local)
+    var tries = [q].concat(tokens(q).filter(function (t) { return t.length > 1 }))
+    function attempt(i) {
+      if (i >= tries.length) return Promise.resolve([])
+      return fetchPeople(tries[i], 1).then(function (r) {
+        var found = r.rows.map(toStudent).filter(function (p) { return p.id != null && p.name })
+        found.forEach(function (st) { if (!roster.some(function (x) { return String(x.id) === String(st.id) })) roster.push(st) })
+        var m = matchIn(found, q)
+        return m.length ? m : attempt(i + 1)
+      })
+    }
+    return attempt(0)
   }
 
   var current = null, currentEntries = null
@@ -238,9 +279,8 @@
     if (!q) { input.focus(); return }
     list.innerHTML = ''; out.innerHTML = ''; current = null
     say('Loading student list…')
-    loadRoster().then(function () {
-      var ms = find(q)
-      if (!ms.length) { say('No student matches “' + q + '”. Check the spelling or try just a surname.', true); return }
+    loadRoster().then(function () { return find(q) }).then(function (ms) {
+      if (!ms.length) { say('No student matches “' + q + '” among ' + roster.length + ' students loaded. Check the spelling or try just a surname.', true); return }
       out.innerHTML = ''
       if (ms.length === 1) { show(ms[0]); return }
       var exact = ms.filter(function (p) { return tokens(p.name).length === tokens(q).length })
