@@ -35,18 +35,26 @@
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
   }
 
-  // One page of the school's student list. searchString filters on Compass's side.
-  var PAGE = 500
+  // One page of the school's people list. Same request the Birthdays tool makes
+  // (it is known to work): students and staff together, filtered to students below.
+  var PAGE = 1000
+  var lastSeen = ''   // what Compass last returned, shown if no students are found
   function fetchPeople(searchString, page) {
     return post('/Services/UserRecords.svc/GetAllPeopleThin', {
-      advancedFilterString: JSON.stringify({ yearLevels: [], formGroups: [], userHouses: [], userStatuses: [1], userRoles: [1],
+      advancedFilterString: JSON.stringify({ yearLevels: [], formGroups: [], userHouses: [], userStatuses: [1], userRoles: [1, 2],
         searchString: searchString || '', authModes: [], customFlags: [], contactNumber: '', addressString: '', googlePlace: false }),
       page: page, start: (page - 1) * PAGE, limit: PAGE,
-      sort: JSON.stringify([{ property: 'username', direction: 'ASC' }]),
+      sort: JSON.stringify([{ property: 'currentOrganisationBaseRole', direction: 'ASC' }, { property: 'currentOrganisationFormGroup', direction: 'ASC' }, { property: 'username', direction: 'ASC' }]),
       filter: '[{"value":null}]'
     }).then(function (res) {
       var d = res && res.d
-      return { rows: (d && d.data) || [], total: d && typeof d.total === 'number' ? d.total : null }
+      var rows = (d && Array.isArray(d.data) ? d.data : (Array.isArray(d) ? d : [])) || []
+      lastSeen = 'rows=' + rows.length + ', total=' + (d && d.total) + ', response keys=' + (d ? Object.keys(d).join('/') : 'none') +
+        (rows[0] ? ', first row fields=' + Object.keys(rows[0]).join('/') : '')
+      var raw = rows.length
+      // Students only (base role 1). If a row has no role field, keep it.
+      rows = rows.filter(function (p) { return p.currentOrganisationBaseRole == null || p.currentOrganisationBaseRole == 1 })
+      return { rows: rows, rawCount: raw, total: d && typeof d.total === 'number' ? d.total : null }
     })
   }
   function toStudent(p) {
@@ -71,12 +79,12 @@
           var st = toStudent(p), key = String(st.id)
           if (st.id != null && st.name && !seen[key]) { seen[key] = 1; all.push(st); added++ }
         })
-        var more = r.rows.length && added && page < 40 && (r.total == null ? r.rows.length >= PAGE : all.length < r.total)
+        var more = page < 40 && r.rawCount >= PAGE && (added > 0 || r.rows.length === 0)
         return more ? next(page + 1) : all
       })
     }
     return next(1).then(function (list) {
-      if (!list.length) throw new Error('No students came back from Compass (the student list may use different field names).')
+      if (!list.length) throw new Error('No students came back from Compass. Compass said: ' + (lastSeen || 'nothing'))
       roster = list
       return roster
     })
