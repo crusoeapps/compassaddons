@@ -1,10 +1,11 @@
 // Real Rewards Points Lookup - real-points.js
 // Crusoe College | crusoeapps.github.io/compassaddons
 // Type a student's name, see their REAL points total read live from Compass
-// Chronicle (no spreadsheet). Runs in the teacher's own browser with their own
-// Compass login and talks only to Compass.
+// Chronicle. The student list loads as soon as the tool opens, and if a student's
+// Compass profile is open their points show straight away. Runs in the teacher's
+// own browser with their own Compass login and talks only to Compass.
 //
-// Counted (matches the old points sheet): REAL Commendation (+), and as
+// Counted: REAL Commendation (+), and as
 // negatives: Attitudes/Behaviour (Other and Classroom Management), Confiscation,
 // REAL Behaviours - Not Shown, Suspension, Out of Class without Explanation,
 // REAL Rewards spending. Detention is optional (tick the box), as before.
@@ -96,7 +97,7 @@
   // Compass decorates category names with symbols and stray spaces, so match a
   // lowercase core phrase. sign: +1 adds points, -1 takes them off.
   // TODO(unverified) #2: the Compass name of the spending category. "real rewards"
-  // / "spending" is taken from the old sheet's column "REAL Rewards spending".
+  // / "spending" are best guesses at the Compass category name.
   function classify(name) {
     var n = String(name || '').trim().toLowerCase()
     if (n.indexOf('detention') >= 0) return { key: 'Detention', sign: -1, optional: true }
@@ -253,6 +254,15 @@
       })
     }).catch(function (e) { say('Could not load the student list from Compass (' + (e && e.message || 'error') + ').', true) })
   }
+  // Read the student list from Compass straight away, and if a student's profile
+  // is open (Records/User.aspx?userId=...) show their points without typing.
+  var profileId = (/[?&]userId=(\d+)/i.exec(window.location.search) || [])[1]
+  say('Loading students from Compass\u2026')
+  loadRoster().then(function () {
+    out.innerHTML = ''
+    var me = profileId && roster.filter(function (p) { return String(p.id) === profileId })[0]
+    if (me) { input.value = me.name; show(me) }
+  }).catch(function (e) { say('Could not load the student list from Compass (' + (e && e.message || 'error') + ').', true) })
   go.onclick = lookup
   input.addEventListener('keydown', function (e) { if (e.key === 'Enter') lookup() })
   det.addEventListener('change', render)
