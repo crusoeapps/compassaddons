@@ -26,7 +26,7 @@
     { file: 'graduation.js',        name: 'Graduation Certificates',    desc: 'Year 10 certificates from the Graduation Rubric, ready to print' },
     { file: 'exam-rooms.js',        name: 'Exam Rooms',                 desc: 'Seat an exam from class codes and make the rolls (coordinators)' },
     { file: 'student-voice.html',   name: 'Student Voice',              desc: 'Survey results by semester, gender and subject (opens a new tab)', page: true },
-    { file: 'https://claude.ai/artifact/WiYaDcmeuLru9ZGEKZKXcj', name: 'Real Rewards Points Lookup', desc: 'Type a student name to see their REAL points total (opens a new tab)', page: true }
+    { file: 'real-points.js',       name: 'Real Rewards Points',        desc: 'Look up a student\'s REAL points total, live from Compass' }
   ]
 
   var PANEL_ID = 'crusoe-compass-tools'
