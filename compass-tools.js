@@ -16,7 +16,8 @@
   var BASE = 'https://crusoeapps.github.io/compassaddons/'
 
   // needsClass: tool only works on a class page (#activity/... or #session/...)
-  // page:       opens a page from this site in a new tab instead of running a script
+  // page:       opens a page in a new tab instead of running a script (file can be a
+  //             path on this site, or a full https:// link to an outside page)
   // testing:    shows an "In testing" tag in the menu
   var TOOLS = [
     { file: 'class-dashboard.js',   name: 'Advisory Rubric Calculator', desc: 'KATs, GPA, attendance, behaviour, extra-curricular', needsClass: true },
@@ -24,7 +25,8 @@
     { file: 'student-data-dash.js', name: 'Student Data Dashboard',     desc: 'PAT, NAPLAN and teacher judgements, live from Compass', testing: true },
     { file: 'graduation.js',        name: 'Graduation Certificates',    desc: 'Year 10 certificates from the Graduation Rubric, ready to print' },
     { file: 'exam-rooms.js',        name: 'Exam Rooms',                 desc: 'Seat an exam from class codes and make the rolls (coordinators)' },
-    { file: 'student-voice.html',   name: 'Student Voice',              desc: 'Survey results by semester, gender and subject (opens a new tab)', page: true }
+    { file: 'student-voice.html',   name: 'Student Voice',              desc: 'Survey results by semester, gender and subject (opens a new tab)', page: true },
+    { file: 'https://claude.ai/artifact/WiYaDcmeuLru9ZGEKZKXcj', name: 'Real Rewards Points Lookup', desc: 'Type a student name to see their REAL points total (opens a new tab)', page: true }
   ]
 
   var PANEL_ID = 'crusoe-compass-tools'
@@ -39,7 +41,7 @@
 
   function loadTool(tool) {
     panel.remove()
-    if (tool.page) { window.open(BASE + tool.file, '_blank', 'noopener'); return }
+    if (tool.page) { window.open(/^https:\/\//.test(tool.file) ? tool.file : BASE + tool.file, '_blank', 'noopener'); return }
     // Lets a tool that also runs as a userscript know it came from this menu.
     window.__crusoeToolsLaunch = true
     var s = document.createElement('script')
