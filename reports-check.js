@@ -33,17 +33,6 @@ $(document).ready(function() {
     })
   }
 
-  // ── AEU state ──────────────────────────────────────────────────────────
-  var aeuActive = false
-  var AEU_EXEMPT_FIELDS = ['teacher comment', 'areas for improvement']
-
-  function isAeuExempt(fieldName) {
-    if (!aeuActive) return false
-    return AEU_EXEMPT_FIELDS.some(function(f) {
-      return fieldName.toLowerCase().includes(f)
-    })
-  }
-
   // ── Year level & minimum task logic ──────────────────────────────────────
   var HIGH_TASK_SUBJECTS = ['English', 'Mathematics']
   var CORE_SUBJECTS      = ['English', 'Mathematics', 'Humanities', 'Science', 'Physical Education']
@@ -134,26 +123,6 @@ $(document).ready(function() {
       min-width: 180px;
     }
     #dash .rc-cycle-select:focus { outline: none; border-color: #0057d9; }
-
-    #dash .rc-aeu {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      background: #fef3c7;
-      border: 1px solid #fde68a;
-      border-radius: 6px;
-      cursor: pointer;
-      user-select: none;
-      white-space: nowrap;
-      font-size: 12px;
-      font-weight: 500;
-      color: #92400e;
-      transition: background 0.15s;
-    }
-    #dash .rc-aeu:hover { background: #fde68a; }
-    #dash .rc-aeu.active { background: #d97706; border-color: #b45309; color: white; }
-    #dash .rc-aeu input[type=checkbox] { width: 14px; height: 14px; accent-color: #d97706; cursor: pointer; }
 
     #dash .rc-spacer { flex: 1; }
     #dash .rc-topbar-btn {
@@ -446,34 +415,6 @@ $(document).ready(function() {
   $('<div>').addClass('rc-divider').appendTo(topbar)
   var selectCycle = $('<select>').addClass('rc-cycle-select').change(loadCycle).appendTo(topbar)
   $('<div>').addClass('rc-divider').appendTo(topbar)
-
-  var aeuLabel = $('<label>').addClass('rc-aeu').appendTo(topbar)
-  var aeuCheck = $('<input>').attr('type', 'checkbox').appendTo(aeuLabel)
-  aeuLabel.append(' ⚡ AEU Industrial Action')
-  aeuCheck.on('change', function() {
-    aeuActive = this.checked
-    aeuLabel.toggleClass('active', aeuActive)
-    var rerendered = 0
-    // Recompute every loaded activity's issues fresh
-    $('.rc-activity').each(function() {
-      var rerender = $(this).data('rerender')
-      if (rerender) { rerender(); rerendered++ }
-    })
-    // Recompute stats bar and staff pills from scratch since error/warning
-    // counts may have changed after re-rendering
-    recomputeAllStats()
-    // Brief on-screen confirmation so it's obvious the toggle actually did something
-    var msg = aeuActive
-      ? `AEU Industrial Action ON — re-checked ${rerendered} class${rerendered !== 1 ? 'es' : ''}, Teacher Comment & Areas for Improvement now exempt`
-      : `AEU Industrial Action OFF — re-checked ${rerendered} class${rerendered !== 1 ? 'es' : ''}`
-    var toast = $('<div>').css({
-      position: 'fixed', top: '60px', right: '20px', zIndex: 10001,
-      background: aeuActive ? '#d97706' : '#374151', color: 'white',
-      padding: '8px 14px', borderRadius: '6px', fontSize: '12px',
-      fontWeight: '500', boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
-    }).text(msg).appendTo('body')
-    setTimeout(function() { toast.fadeOut(400, function() { toast.remove() }) }, 3000)
-  })
 
   function recomputeAllStats() {
     stats = { complete: 0, warning: 0, error: 0, total: 0 }
@@ -1128,7 +1069,6 @@ $(document).ready(function() {
             var itemName     = this.itemName || ''
             var displayValue = this.displayValue || ''
 
-            if (isAeuExempt(fieldName)) return
             if (fieldName === 'Classes Attended' || fieldName === 'Classes Not Present') return
 
             // ── Missing field check (existing) ──
