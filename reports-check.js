@@ -416,34 +416,6 @@ $(document).ready(function() {
   var selectCycle = $('<select>').addClass('rc-cycle-select').change(loadCycle).appendTo(topbar)
   $('<div>').addClass('rc-divider').appendTo(topbar)
 
-  function recomputeAllStats() {
-    stats = { complete: 0, warning: 0, error: 0, total: 0 }
-    $('.rc-activity').each(function() {
-      var dot = $(this).find('.rc-act-status-dot')
-      stats.total++
-      if (dot.hasClass('dot-red')) stats.error++
-      else if (dot.hasClass('dot-amber')) stats.warning++
-      else stats.complete++
-    })
-    updateStats()
-    // Recompute each staff pill based on its activities' current dot colours
-    $('.rc-staff-block').each(function() {
-      var staffBody = $(this).find('.rc-staff-body')
-      var dots = staffBody.find('.rc-act-status-dot')
-      if (!dots.length) return
-      var pill = $(this).find('.rc-staff-pill')
-      var err = dots.filter('.dot-red').length
-      var warn = dots.filter('.dot-amber').length
-      if (err > 0) {
-        pill.removeClass('loading warning complete').addClass('error').text('Errors')
-      } else if (warn > 0) {
-        pill.removeClass('loading error complete').addClass('warning').text('Warnings')
-      } else {
-        pill.removeClass('loading error warning').addClass('complete').text('Complete ✓')
-      }
-    })
-  }
-
   $('<div>').addClass('rc-spacer').appendTo(topbar)
 
   if (Compass.organisationUserRoles.ReportsAdmin) {
@@ -778,8 +750,6 @@ $(document).ready(function() {
         ltGroup.renderEmptyIfNone()
         semGroup.renderEmptyIfNone()
       }
-
-      actDiv.data('rerender', renderIssues)
 
       // ── Excellence & Endeavour calculation ──
       //
