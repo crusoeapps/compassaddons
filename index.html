@@ -385,27 +385,6 @@
       </div>
     </div>
 
-    <div class="tool-card stable">
-      <div class="tool-card-stripe"></div>
-      <div class="tool-card-body">
-        <div class="tool-card-name">Real Rewards Points</div>
-        <div class="tool-card-desc">Look up any student's REAL points total, read live from Compass Chronicle using your own login. Type a name, or open it on a student's profile to see their points straight away. For staff only.</div>
-        <div class="tool-card-tag stable">Stable</div>
-        <span class="updated-badge" id="rp-badge"></span>
-      </div>
-      <div class="tool-card-drag">
-        <a href="javascript:(function(){var s=document.createElement('script');s.src='https://crusoeapps.github.io/compassaddons/real-points.js?t='+Math.floor(Date.now()/3e5);document.body.appendChild(s);})();"
-           class="bookmarklet" id="rp-btn">
-          <span class="bookmarklet-arrow">⇧</span>
-          <span id="rp-btn-label">Real Rewards Points</span>
-        </a>
-        <div class="drag-hint-text">
-          <strong>Drag to bookmarks</strong>
-          then click on any Compass page
-        </div>
-      </div>
-    </div>
-
   </div>
 
   <!-- In the Compass Tools menu only -->
@@ -538,10 +517,8 @@
   // ── 3. Updated badges on each tool card ──────────────────────────────────
   var arcBadge = document.getElementById('arc-badge')
   var rcBadge  = document.getElementById('rc-badge')
-  var rpBadge  = document.getElementById('rp-badge')
   if (arcBadge) arcBadge.textContent = short
   if (rcBadge)  rcBadge.textContent  = short
-  if (rpBadge)  rpBadge.textContent  = short
 
   // ── 4. Button labels ─────────────────────────────────────────────────────
   var arcLabel = document.getElementById('arc-btn-label')
@@ -550,9 +527,6 @@
   // Reports Check keeps its version number in the label, date appended
   var rcLabel = document.getElementById('rc-btn-label')
   if (rcLabel) rcLabel.textContent = 'Reports Check ' + short
-
-  var rpLabel = document.getElementById('rp-btn-label')
-  if (rpLabel) rpLabel.textContent = 'Real Rewards Points ' + short
 
   // ── 5. Random-but-pleasing button colour ─────────────────────────────────
   // Palette of carefully chosen colour pairs [from, to, text, shadow].
@@ -593,7 +567,7 @@ document.querySelectorAll('.bookmarklet').forEach(function (btn) {
   btn.addEventListener('click', function (e) {
     e.preventDefault()
     tooltip.classList.remove('show')
-    alert('Drag this button to your Bookmarks Bar, then click it when you\'re on a Compass page (a class page for the Advisory Rubric Calculator).')
+    alert('Drag this button to your Bookmarks Bar, then click it when you\'re on a Compass class page.')
   })
 })
 
