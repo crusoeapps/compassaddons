@@ -25,8 +25,7 @@
     { file: 'student-data-dash.js', name: 'Student Data Dashboard',     desc: 'PAT, NAPLAN and teacher judgements, live from Compass', testing: true },
     { file: 'graduation.js',        name: 'Graduation Certificates',    desc: 'Year 10 certificates from the Graduation Rubric, ready to print' },
     { file: 'exam-rooms.js',        name: 'Exam Rooms',                 desc: 'Seat an exam from class codes and make the rolls (coordinators)' },
-    { file: 'student-voice.html',   name: 'Student Voice',              desc: 'Survey results by semester, gender and subject (opens a new tab)', page: true },
-    { file: 'real-points.js',       name: 'Real Rewards Points',        desc: 'Look up a student\'s REAL points total, live from Compass' }
+    { file: 'student-voice.html',   name: 'Student Voice',              desc: 'Survey results by semester, gender and subject (opens a new tab)', page: true }
   ]
 
   var PANEL_ID = 'crusoe-compass-tools'
