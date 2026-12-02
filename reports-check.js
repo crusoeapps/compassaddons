@@ -1,9 +1,12 @@
-// Current version at 30 November 2026
+// Current version at 2 December 2026
 $(document).ready(function() {
 
   if (!window.single) {
     window.single = true
   } else {
+    // Already open: clicking the bookmarklet again refreshes the data
+    // instead of silently doing nothing.
+    if (window.rcRefreshAll) window.rcRefreshAll()
     return
   }
 
@@ -123,6 +126,12 @@ $(document).ready(function() {
       min-width: 180px;
     }
     #dash .rc-cycle-select:focus { outline: none; border-color: #0057d9; }
+
+    #dash .rc-loaded-at { margin-left: auto; padding: 0 8px; font-size: 11px; color: #6b7280; white-space: nowrap; }
+    #dash .rc-refresh-btn { cursor: pointer; padding: 0 6px; font-size: 14px; color: #0057d9; user-select: none; }
+    #dash .rc-refresh-btn:hover { color: #003b94; }
+    #dash .rc-class-error { margin: 8px 14px; padding: 8px 12px; background: #fee2e2; border: 1px solid #fca5a5; border-radius: 6px; color: #991b1b; font-size: 12px; font-weight: 500; }
+    #dash .rc-retry-btn { margin-left: 8px; padding: 2px 10px; border: 1px solid #b91c1c; border-radius: 4px; background: white; color: #991b1b; font-size: 12px; cursor: pointer; }
 
     #dash .rc-spacer { flex: 1; }
     #dash .rc-topbar-btn {
@@ -409,6 +418,45 @@ $(document).ready(function() {
     }
   }
 
+  // ── Overall GPA ───────────────────────────────────────────────────────────
+  // Overall GPA, cached per student across ALL classes so a student in
+  // several classes is only fetched once. Cleared on every refresh. Resolves to the latest cycle score, or null.
+  var overallGpaCache = {}
+  function getOverallGPA(userId) {
+    if (!overallGpaCache[userId]) {
+      var d = $.Deferred()
+      $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
+        data: JSON.stringify({ userId: userId }),
+        contentType: 'application/json', type: 'POST'
+      }).done(function(r) {
+        var list = r && r.d
+        var last = list && list.length ? list[list.length - 1].score : null
+        d.resolve(typeof last === 'number' ? last : null)
+      }).fail(function() { d.resolve(null) })
+      overallGpaCache[userId] = d.promise()
+    }
+    return overallGpaCache[userId]
+  }
+
+  // Rebuild the stat counters from the class dots of the semester on screen,
+  // so they stay right after a refresh, a retry or switching semesters.
+  function recomputeStats() {
+    var acts = $('#rc-cycle-' + selectCycle.val() + ' .rc-activity')
+    stats = { complete: 0, warning: 0, error: 0, total: acts.length }
+    acts.each(function() {
+      var d = $(this).find('.rc-act-status-dot')
+      if (d.hasClass('dot-red')) stats.error++
+      else if (d.hasClass('dot-amber')) stats.warning++
+      else if (d.hasClass('dot-green')) stats.complete++
+    })
+    updateStats()
+  }
+
+  function clockTime() {
+    var d = new Date()
+    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2)
+  }
+
   // ── Top bar ───────────────────────────────────────────────────────────────
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
@@ -417,6 +465,16 @@ $(document).ready(function() {
   $('<div>').addClass('rc-divider').appendTo(topbar)
 
   $('<div>').addClass('rc-spacer').appendTo(topbar)
+
+  // Refetch everything for the semester on screen: classes, tasks, reports, GPAs.
+  function refreshAll() {
+    overallGpaCache = {}
+    queue.length = 0 // drop any classes still waiting from the previous load
+    $('#rc-cycle-' + selectCycle.val()).remove()
+    loadCycle()
+  }
+  window.rcRefreshAll = refreshAll
+  $('<div>').addClass('rc-topbar-btn').text('↻ Refresh').attr('title', 'Fetch everything again from Compass').click(refreshAll).appendTo(topbar)
 
   if (Compass.organisationUserRoles.ReportsAdmin) {
     $('<div>').addClass('rc-topbar-btn').text('Expand all').click(function() {
@@ -439,6 +497,7 @@ $(document).ready(function() {
 
   $('<div>').addClass('rc-topbar-btn close-btn').text('✕ Close').click(function() {
     window.single = false
+    window.rcRefreshAll = null
     $('#dash').remove()
   }).appendTo(topbar)
 
@@ -548,6 +607,7 @@ $(document).ready(function() {
     updateStats()
     if ($(`#rc-cycle-${cycleId}`).length) {
       $(`#rc-cycle-${cycleId}`).show()
+      recomputeStats()
     } else {
       var cycle = $('<div>').addClass('rc-cycle').attr('id', `rc-cycle-${cycleId}`).appendTo(cycleContainer)
       renderStaffBlock(cycle, Compass.organisationUserId, selectCycle.children('option:selected').text(), cycleId)
@@ -579,6 +639,15 @@ $(document).ready(function() {
     var staffBody = $('<div>').addClass('rc-staff-body').appendTo(block)
     getActivities(cycleId, userId).done(function(data) {
       loadActivities(data, userId, cycleId, staffBody, pill, pf)
+    }).fail(function(xhr) {
+      pill.removeClass('loading warning complete').addClass('error').text('Failed')
+      pf.css('width', '100%')
+      var box = $('<div>').addClass('rc-class-error').appendTo(staffBody)
+      $('<span>').text('Failed to load: class list' + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ') ' : ' ')).appendTo(box)
+      $('<button>').addClass('rc-retry-btn').text('Retry').click(function() {
+        block.remove()
+        renderStaffBlock(container, userId, name, cycleId)
+      }).appendTo(box)
     })
   }
 
@@ -632,7 +701,6 @@ $(document).ready(function() {
       return !(a.subjectName === "Advisory" || a.subjectName === "YDuties" || a.subjectName === "YDBUS")
     })
     var total = filtered.length, count = 0
-    var hasError = false, hasWarning = false
 
     if (total === 0) {
       // Compass returned an empty activity list for this cycle. This is not a
@@ -724,10 +792,8 @@ $(document).ready(function() {
       function markSeverity(sev) {
         if (sev === 'error') {
           dot.removeClass('dot-blue dot-amber').addClass('dot-red')
-          hasError = true
         } else if (sev === 'warning' && !dot.hasClass('dot-red')) {
           dot.removeClass('dot-blue').addClass('dot-amber')
-          hasWarning = true
         }
       }
 
@@ -784,25 +850,6 @@ $(document).ready(function() {
       // as a whole word in the task name (so not "example").
       function isExamTask(t) {
         return /\bexam(s|ination|inations)?\b/i.test((t && t.name) || '')
-      }
-
-      // Overall GPA, cached per student so a student in several classes is
-      // only fetched once. Resolves to the latest cycle score, or null.
-      var overallGpaCache = {}
-      function getOverallGPA(userId) {
-        if (!overallGpaCache[userId]) {
-          var d = $.Deferred()
-          $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
-            data: JSON.stringify({ userId: userId }),
-            contentType: 'application/json', type: 'POST'
-          }).done(function(r) {
-            var list = r && r.d
-            var last = list && list.length ? list[list.length - 1].score : null
-            d.resolve(typeof last === 'number' ? last : null)
-          }).fail(function() { d.resolve(null) })
-          overallGpaCache[userId] = d.promise()
-        }
-        return overallGpaCache[userId]
       }
 
       function processExcellenceEndeavour(results, taskData, cycleId) {
@@ -867,7 +914,9 @@ $(document).ready(function() {
         })
 
         // Only students who pass everything else need a GPA lookup.
+        var tok = loadToken
         $.when.apply($, candidates.map(function(c) { return getOverallGPA(c.id) })).always(function() {
+          if (tok !== loadToken) return // a newer load has replaced this one
           var gpas = candidates.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
           var excellenceNames = []
           var endeavourNames  = []
@@ -1070,7 +1119,7 @@ $(document).ready(function() {
             // ── Marked submitted on a task but report shows Not Submitted ──
             // (Compass Learning Task issues — this is a task/report mismatch)
             if (displayValue === 'Not Submitted' && submittedIds[studentId]) {
-              var k3 = `${fieldName}: marked submitted on a task but report shows 'Not Submitted' — check for mismatch`
+              var k3 = `${fieldName}: marked submitted on a task but report shows 'Not Submitted' — fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass`
               ltGroup.add(k3, studentName, 'warning')
               markSeverity('warning')
             }
@@ -1078,43 +1127,97 @@ $(document).ready(function() {
         })
       }
 
-      queueTask(function(done) {
-        $.when(getReports(entityId, cycleId), getTasks(activityId), getEnrolments(activityId))
+      // ── Loading, failing and refreshing this class ──
+      var loadedLabel = $('<span>').addClass('rc-loaded-at').appendTo(actHdr)
+      var errBox      = $('<div>').addClass('rc-class-error').hide().prependTo(actBody)
+      var counted = false // the progress bar counts a class once, even if refreshed
+      var loadToken = 0   // a newer load makes any older, slower one ignore its result
+
+      function reload() {
+        overallGpaCache = {}
+        queueTask(loadClass)
+      }
+      $('<span>').addClass('rc-refresh-btn').text('↻').attr('title', 'Refresh this class').click(function(e) {
+        e.stopPropagation()
+        reload()
+      }).appendTo(actHdr)
+
+      function showFailure(what, status) {
+        dot.removeClass('dot-blue dot-green dot-amber').addClass('dot-red')
+        errBox.empty().append($('<span>').text('Failed to load: ' + what + (status ? ' (HTTP ' + status + ') ' : ' ')))
+        $('<button>').addClass('rc-retry-btn').text('Retry').click(function(e) {
+          e.stopPropagation()
+          reload()
+        }).appendTo(errBox)
+        errBox.show()
+        actDiv.addClass('open') // make the failure visible
+        loadedLabel.text('Failed ' + clockTime())
+      }
+
+      function classFinished() {
+        if (!counted) {
+          counted = true
+          count++
+          pf.css('width', (count / total * 100) + '%')
+        }
+        recomputeStats()
+        var dots = staffBody.find('.rc-act-status-dot')
+        if (dots.filter('.dot-blue').length) return // other classes still loading
+        if (dots.filter('.dot-red').length) {
+          pill.removeClass('loading warning complete').addClass('error').text('Errors')
+        } else if (dots.filter('.dot-amber').length) {
+          pill.removeClass('loading error complete').addClass('warning').text('Warnings')
+        } else {
+          pill.removeClass('loading error warning').addClass('complete').text('Complete ✓')
+        }
+      }
+
+      // Names the request that failed, so the message can say which one.
+      function tagFailure(name, req) {
+        return req.then(null, function(xhr) {
+          return $.Deferred().reject({ request: name, status: xhr && xhr.status }).promise()
+        })
+      }
+
+      function loadClass(done) {
+        var tok = ++loadToken
+        errBox.hide().empty()
+        loadedLabel.text('Loading…')
+        excendCounts.text('')
+        dot.removeClass('dot-red dot-amber dot-green').addClass('dot-blue')
+        pill.removeClass('error warning complete').addClass('loading').text('Loading…')
+
+        $.when(tagFailure('class report', getReports(entityId, cycleId)),
+               tagFailure('learning tasks', getTasks(activityId)),
+               tagFailure('enrolments', getEnrolments(activityId)))
           .done(function(results, tasks, enrolments) {
-            storedTaskData   = tasks[0]
-            storedReportData = results[0]
-            storedEnrolments = loadEnrolments(enrolments[0])
+            if (tok !== loadToken) return
+            // A thrown error here used to stop the queue slot being freed
+            // and left every class on "Loading…". Catch it and report it.
+            try {
+              storedTaskData   = tasks[0]
+              storedReportData = results[0]
+              storedEnrolments = loadEnrolments(enrolments[0])
 
-            $('<div>').addClass('rc-elem-pill complete').text('Complete').appendTo(elemDiv)
-            renderIssues()
-          }).done(function() {
-            count++
-            pf.css('width', (count / total * 100) + '%')
-
-            if (dot.hasClass('dot-red')) {
-              stats.error++
-            } else if (dot.hasClass('dot-amber')) {
-              stats.warning++
-            } else {
-              dot.removeClass('dot-blue').addClass('dot-green')
-              stats.complete++
+              $('<div>').addClass('rc-elem-pill complete').text('Complete').appendTo(elemDiv)
+              renderIssues()
+              loadedLabel.text('Loaded ' + clockTime())
+            } catch (e) {
+              if (window.console) console.error('[Reports Check]', e)
+              showFailure('could not read the data (' + (e && e.message ? e.message : e) + ')')
             }
-            updateStats()
-
-            if (count === total) {
-              pf.css('width', '100%')
-              if (hasError) {
-                pill.removeClass('loading warning complete').addClass('error').text('Errors')
-              } else if (hasWarning) {
-                pill.removeClass('loading error complete').addClass('warning').text('Warnings')
-              } else {
-                pill.removeClass('loading error warning').addClass('complete').text('Complete ✓')
-              }
-            }
-          }).always(function() {
+          })
+          .fail(function(err) {
+            if (tok !== loadToken) return
+            showFailure((err && err.request) || 'request', err && err.status)
+          })
+          .always(function() {
+            if (tok === loadToken) classFinished()
             done() // tell the queue this class is finished, free up a slot
           })
-      })
+      }
+
+      queueTask(loadClass)
     })
   }
 
