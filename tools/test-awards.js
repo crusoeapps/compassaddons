@@ -18,7 +18,10 @@ const aEnd = src.indexOf('function getMinTasks')
 const b = src.indexOf('function isExamTask')
 const bEnd = src.indexOf('function processTaskIssues')
 assert(a > 0 && aEnd > a && b > 0 && bEnd > b, 'could not locate functions')
-const code = src.slice(a, aEnd) + '\n' + src.slice(b, bEnd)
+const g = src.indexOf('// ── Overall GPA')
+const gEnd = src.indexOf('function recomputeStats')
+assert(g > 0 && gEnd > g, 'could not locate getOverallGPA')
+const code = 'var loadToken = 0\n' + src.slice(g, gEnd) + '\n' + src.slice(a, aEnd) + '\n' + src.slice(b, bEnd)
 
 const GRADE = { WWA: 'Working Well Above Expected Level', WA: 'Working Above Expected Level', WAT: 'Working At Expected Level', WT: 'Working Towards Expected Level' }
 const CYCLE = 7
