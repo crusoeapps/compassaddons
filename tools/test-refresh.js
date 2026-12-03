@@ -22,7 +22,7 @@ const enrolCode = slice('  function loadEnrolments', '\n')
 // jQuery 3 resolves .then() callbacks asynchronously, so tests wait a tick
 // after starting a load. Tests run one after another.
 let pass = 0, chain = Promise.resolve()
-const tick = () => new Promise(r => setTimeout(r, 10))
+const tick = () => new Promise(r => setTimeout(r, 60)) // generous: .then() callbacks are async and a busy machine can be slow
 function t(name, fn) {
   chain = chain.then(async () => {
     try { await fn(); pass++; console.log('PASS', name) } catch (e) { console.log('FAIL', name, '\n   ', e.message); process.exitCode = 1 }
