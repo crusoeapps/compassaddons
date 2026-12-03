@@ -1,6 +1,6 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
-// Updated: 11 November 2026
+// Updated: 4 December 2026 (GPA score 4 now starts at exactly 3.75)
 // Changes: Total /20 now fills in (it never got its 'total' class); a failed
 //          Compass lookup now says so in its cell instead of staying blank;
 //          KATs no longer counts pending tasks, and Total flags them;
@@ -275,7 +275,7 @@ $('<div>').addClass('button-print').text('🖨 Print to PDF')
 var headers = {
   'Name':            '',
   'KATs':            'Key Assessment Tasks score (1–4). 1=<50% submitted, 2=≥50% submitted, 3=all submitted, 4=all submitted by due date. Pending tasks (not submitted, not yet overdue) are not counted. Exams (any task with exam/examination in its name) always count as on time, whatever their submission status, and are excluded for Year 10 students. Year 10 English Key Assessment Task 4 is not counted.',
-  'GPA':             'Grade Point Average (1–4). 1=≤2.5, 2=>2.5, 3=>3.5, 4=>3.75. Shows growth from previous report.',
+  'GPA':             'Grade Point Average (1–4). 1=2.5 or lower, 2=above 2.5, 3=above 3.5, 4=3.75 or higher. Shows growth from previous report.',
   'Attendance':      'Overall attendance across all classes. 1=≤90%, 2=>90%, 3=>95%, 4=>98%.',
   'Behaviour':       "Behaviour & conduct (1–4) across ALL classes. Based on: Detention, Suspension, Attitude/Behaviour, Out of Class, REAL Behaviour Not Shown, Non Negotiable Behaviour, and REAL Commendation. Marked 'this class only' when Compass won't return the student's whole Chronicle.",
   'Extra Curricular':'Events this year in the counted groups: Excursion, Incursion, Camp, Sport, Performance/arts, Leadership/student voice (1=none, 2=one, 3=two–three, 4=four+). Falls back to the attendance Events count if the calendar can\'t load.',
@@ -303,6 +303,10 @@ function scoreBadge(score) {
   var valid = score >= 1 && score <= 4
   return $('<span>').addClass('score-badge').addClass(valid ? 'score-' + score : 'score-na').text(valid ? score : '?')
 }
+
+// GPA score bands: 4 = 3.75 or higher (the same bar as the Excellence and
+// Endeavour awards in Reports Check), 3 = above 3.5, 2 = above 2.5, else 1.
+var GPA_THRESHOLDS = [[3.75, 4], [3.5001, 3], [2.5001, 2]]
 
 function scoreFromThresholds(value, thresholds) {
   for (var i = 0; i < thresholds.length; i++) {
@@ -627,7 +631,7 @@ function loadGPA(cycles) {
   }
 
   var latest = cycles.d[cycles.d.length - 1].score
-  var score = scoreFromThresholds(latest, [[3.7501, 4], [3.5001, 3], [2.5001, 2]])
+  var score = scoreFromThresholds(latest, GPA_THRESHOLDS)
   el.append(scoreBadge(score))
 
   if (cycles.d.length >= 2) {
