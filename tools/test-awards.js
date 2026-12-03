@@ -10,7 +10,7 @@
 // processExcellenceEndeavour from reports-check.js, so it tests the real code.
 const fs = require('fs'), path = require('path'), assert = require('assert')
 const { JSDOM } = require('jsdom')
-const src = fs.readFileSync(path.join(__dirname, '..', 'reports-check.js'), 'utf8')
+const src = fs.readFileSync(process.env.RC_FILE || path.join(__dirname, '..', 'reports-check.js'), 'utf8') // RC_FILE: test a modified copy (mutation checks)
 
 // Pull the real functions out of the production file
 const a = src.indexOf('function tasksForCycle')
@@ -137,5 +137,26 @@ t('"Example" in a task name is not treated as an exam', () => {
 t('Mixed class: counts line is correct', () => {
   const r = run([ent(1, 'A', GRADE.WA), ent(2, 'B', GRADE.WAT), ent(3, 'C', GRADE.WA)], [task('KAT 1', { 1: ok, 2: ok, 3: ok }), task('Exam', { 1: ok, 2: ok, 3: [0, false] })], { 1: [4], 2: [3.8], 3: [4] })
   assert.strictEqual(r.counts, '1 Excellence, 1 Endeavour')
+})
+
+t('Excellence: a numeric exam mark (e.g. 38) does not block it; the labelled KAT grade decides', () => {
+  const s = { id: 1, name: 'Ann', results: [{ name: 'Grading: Achievement', displayValue: GRADE.WWA }, { name: 'Performance', itemName: 'Semester Exam', displayValue: '38' }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [3.9] })
+  assert.deepStrictEqual(r.rows, { Excellence: ['Ann'] })
+})
+t('a numeric exam mark does not rescue a weak KAT grade: still Endeavour only', () => {
+  const s = { id: 1, name: 'Ben', results: [{ name: 'Grading: Achievement', displayValue: GRADE.WAT }, { name: 'Performance', displayValue: '91' }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [3.9] })
+  assert.deepStrictEqual(r.rows, { Endeavour: ['Ben'] })
+})
+t('only numeric lines (no labelled grade at all): no award', () => {
+  const s = { id: 1, name: 'Cy', results: [{ name: 'Performance', displayValue: '77' }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [4] })
+  assert.deepStrictEqual(r.rows, {})
+})
+t('a labelled exam grade below Working Above still blocks Excellence', () => {
+  const s = { id: 1, name: 'Di', results: [{ name: 'Grading: Achievement', displayValue: GRADE.WA }, { name: 'Performance', displayValue: GRADE.WAT }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [4] })
+  assert.deepStrictEqual(r.rows, { Endeavour: ['Di'] })
 })
 console.log(`\n${pass} passed`)

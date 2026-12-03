@@ -165,8 +165,10 @@ t('switching back to a loaded semester: counters rebuilt from the class dots', (
 t('page Refresh drops the semester block, clears queue and GPA cache, then reloads', () => {
   const env = setup(); const $ = env.$
   const queue = [() => {}, () => {}]; let loaded = 0, cache = { a: 1 }
-  const r = new Function('$', 'queue', 'selectCycle', 'loadCycle', 'ctl', 'var overallGpaCache = ctl.cache\n' + refreshCode + '; refreshAll(); return overallGpaCache')(
-    $, queue, { val: () => 7 }, () => { loaded++ }, { cache })
+  const waiting = [() => {}]
+  const r = new Function('$', 'queue', 'selectCycle', 'loadCycle', 'ctl', 'var overallGpaCache = ctl.cache, gpaWaiting = ctl.waiting\n' + refreshCode + '; refreshAll(); return overallGpaCache')(
+    $, queue, { val: () => 7 }, () => { loaded++ }, { cache, waiting })
+  assert.strictEqual(waiting.length, 0, 'queued GPA lookups for the discarded classes must be dropped')
   assert.strictEqual(queue.length, 0); assert.strictEqual(loaded, 1)
   assert.strictEqual($('#rc-cycle-7').length, 0)
   assert.deepStrictEqual(r, {})

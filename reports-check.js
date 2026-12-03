@@ -1,4 +1,4 @@
-// Current version at 4 December 2026
+// Current version at 4 December 2026 (keep RC_VERSION below in step)
 $(document).ready(function() {
 
   if (!window.single) {
@@ -197,6 +197,7 @@ $(document).ready(function() {
       flex-shrink: 0;
       box-shadow: 0 1px 3px rgba(0,0,0,0.06);
     }
+    #dash .rc-version { font-size: 11px; color: #6b7280; white-space: nowrap; }
     #dash .rc-topbar h1 { font-size: 15px; font-weight: 600; white-space: nowrap; }
     #dash .rc-divider { width: 1px; height: 18px; background: #e2e5ea; flex-shrink: 0; }
     #dash .rc-cycle-select {
@@ -514,18 +515,27 @@ $(document).ready(function() {
   // Overall GPA, cached per student across ALL classes so a student in
   // several classes is only fetched once. Cleared on every refresh. Resolves to the latest cycle score, or null.
   var overallGpaCache = {}
+  // At most GPA_MAX lookups run at once, so a big class doesn't fire dozens of
+  // requests at Compass in one go.
+  var GPA_MAX = 6, gpaRunning = 0, gpaWaiting = []
+  function gpaPump() {
+    while (gpaRunning < GPA_MAX && gpaWaiting.length) { gpaRunning++; gpaWaiting.shift()() }
+  }
   function getOverallGPA(userId) {
     if (!overallGpaCache[userId]) {
       var d = $.Deferred()
-      $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
-        data: JSON.stringify({ userId: userId }),
-        contentType: 'application/json', type: 'POST'
-      }).done(function(r) {
-        var list = r && r.d
-        var last = list && list.length ? list[list.length - 1].score : null
-        d.resolve(typeof last === 'number' ? last : null)
-      }).fail(function() { d.resolve(null) })
+      gpaWaiting.push(function() {
+        $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
+          data: JSON.stringify({ userId: userId }),
+          contentType: 'application/json', type: 'POST'
+        }).done(function(r) {
+          var list = r && r.d
+          var last = list && list.length ? list[list.length - 1].score : null
+          d.resolve(typeof last === 'number' ? last : null)
+        }).fail(function() { d.resolve(null) }).always(function() { gpaRunning--; gpaPump() })
+      })
       overallGpaCache[userId] = d.promise()
+      gpaPump()
     }
     return overallGpaCache[userId]
   }
@@ -562,8 +572,12 @@ $(document).ready(function() {
   }
 
   // ── Top bar ───────────────────────────────────────────────────────────────
+  // Shown in the top bar. GitHub Pages and the browser can serve an older copy
+  // for up to ~15 minutes after an update; this shows which one is running.
+  var RC_VERSION = '4 December 2026'
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
+  $('<span>').addClass('rc-version').text('version ' + RC_VERSION).appendTo(topbar)
   $('<div>').addClass('rc-divider').appendTo(topbar)
   var selectCycle = $('<select>').addClass('rc-cycle-select').change(loadCycle).appendTo(topbar)
   $('<div>').addClass('rc-divider').appendTo(topbar)
@@ -574,6 +588,7 @@ $(document).ready(function() {
   function refreshAll() {
     if (!selectCycle.val()) { loadStartup(); return } // nothing loaded yet: start again
     overallGpaCache = {}
+    gpaWaiting.length = 0 // lookups for the classes we are about to discard
     queue.length = 0 // drop any classes still waiting from the previous load
     $('#rc-cycle-' + selectCycle.val()).remove()
     loadCycle()
@@ -980,7 +995,13 @@ $(document).ready(function() {
 
           $.each(this.results, function() {
             if (this.name == "Overall Assessment" || this.name == "Performance" || this.name == "Grading: Achievement") {
-              gradeValues.push(this.displayValue)
+              // A bare number (e.g. an exam mark such as 38) is not a
+              // 'Working Above…' grade, so it can never meet the Excellence
+              // grade test; leave it out. A student still needs at least one
+              // labelled grade to be considered at all.
+              if (!/^-?\d+(\.\d+)?$/.test(String(this.displayValue == null ? '' : this.displayValue).trim())) {
+                gradeValues.push(this.displayValue)
+              }
             }
             if (this.displayValue == "Not Assessed" || this.displayValue == "Not Submitted") {
               hasFailingGrade = true
