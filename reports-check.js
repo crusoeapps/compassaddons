@@ -1,4 +1,4 @@
-// Current version at 3 December 2026
+// Current version at 4 December 2026
 $(document).ready(function() {
 
   if (!window.single) {
@@ -71,6 +71,92 @@ $(document).ready(function() {
     })
   }
 
+  // Same exam test as the Advisory Rubric Calculator: "exam"/"examination"
+  // as a whole word in the task name (so not "example").
+  function isExamTask(t) {
+    return /\bexam(s|ination|inations)?\b/i.test((t && t.name) || '')
+  }
+
+  // ── Matching a report line to its Learning Task ───────────────────────────
+  // A report line is matched to its task by line.itemName against the task's
+  // "Title on Report" (taskTitleOnReport, else name), ignoring case and
+  // spacing. UNVERIFIED against live Compass data: use "Copy diagnostics" on a
+  // class to see what the real itemName values are.
+  function taskKey(x) { return String(x || '').replace(/\s+/g, ' ').trim().toLowerCase() }
+
+  // Per-task submission data for one cycle (students matched by numeric id, as
+  // in Andrew's loadGPA pattern).
+  function buildTaskIndex(taskData, cycleId) {
+    var idx = { byTitle: {}, exams: [], submittedAny: {}, tasks: [] }
+    $.each(tasksForCycle(taskData, cycleId), function() {
+      var label = this.taskTitleOnReport || this.name || ''
+      var entry = { label: label, name: this.name || '', exam: isExamTask(this), submitted: {} }
+      $.each(this.students || [], function() {
+        if (this.submissionStatus === 3 || this.submissionStatus === 4) {
+          entry.submitted[this.userId] = true
+          idx.submittedAny[this.userId] = true
+        }
+      })
+      var key = taskKey(label)
+      if (!idx.byTitle[key]) idx.byTitle[key] = []
+      idx.byTitle[key].push(entry)
+      if (entry.exam) idx.exams.push(entry)
+      idx.tasks.push(entry)
+    })
+    return idx
+  }
+
+  // Which task(s) does this report line belong to?
+  //   how: 'exact' (one task with that title) | 'several' (same title on more
+  //   than one task) | 'exam' (one exam task, line looks like an exam line) |
+  //   'several exams' | 'none'.
+  // The exam line's itemName is often not the task's title, so an exam-looking
+  // line (itemName contains "exam", or field "Performance") that matched no
+  // title is compared with the cycle's exam task(s) only, never with the KATs.
+  function matchReportLine(idx, itemName, fieldName) {
+    var cands = itemName ? (idx.byTitle[taskKey(itemName)] || []) : []
+    var how = cands.length === 1 ? 'exact' : (cands.length > 1 ? 'several' : 'none')
+    if (!cands.length && idx.exams.length && (/exam/i.test(itemName || '') || fieldName === 'Performance')) {
+      cands = idx.exams
+      how = cands.length === 1 ? 'exam' : 'several exams'
+    }
+    return { cands: cands, how: how }
+  }
+
+  // Plain-text diagnostics for one class. Contains NO student names, ids or
+  // per-student grades: only task titles, the names of the report lines, how
+  // many students have each, and the kinds of value seen. Free text (comments)
+  // is never copied.
+  function diagnosticsText(reportData, taskData, cycleId) {
+    var idx = buildTaskIndex(taskData, cycleId)
+    var out = ['Reports Check diagnostics (no student names, ids or grades)', '', 'Tasks in this cycle: ' + idx.tasks.length]
+    $.each(idx.tasks, function() {
+      out.push('  - name="' + this.name + '" | titleOnReport="' + this.label + '" | exam=' + (this.exam ? 'yes' : 'no'))
+    })
+    var lines = {}
+    var entities = (reportData && reportData.d && reportData.d.entities) || []
+    $.each(entities, function() {
+      $.each(this.results || [], function() {
+        var key = (this.name || '') + ' | ' + (this.itemName || '')
+        if (!lines[key]) lines[key] = { n: 0, values: {}, field: this.name || '', item: this.itemName || '' }
+        lines[key].n++
+        var v = String(this.displayValue || '')
+        var kind = /^-?\d+(\.\d+)?$/.test(v) ? '(number)'
+          : (/^(Not Submitted|Not Assessed|Absent)$/.test(v) || /^Working [A-Za-z ]+ Level$/.test(v)) ? v
+          : (v ? '(text)' : '(blank)')
+        lines[key].values[kind] = true
+      })
+    })
+    out.push('', 'Report lines: ' + Object.keys(lines).length + ' (field | itemName | students | values | matched to)')
+    $.each(lines, function(key, l) {
+      var m = matchReportLine(idx, l.item, l.field)
+      var vals = Object.keys(l.values)
+      out.push('  - ' + key + ' | ' + l.n + ' | ' + (vals.length > 8 ? vals.slice(0, 8).join(', ') + ', …' : vals.join(', ')) + ' | ' + m.how +
+        (m.cands.length ? ' (' + m.cands.map(function(c) { return c.label }).join('; ') + ')' : ''))
+    })
+    return out.join('\n')
+  }
+
   function getMinTasks(subjectName, activityName) {
     var yr = detectYearLevel(subjectName, activityName)
     if (yr !== 7 && yr !== 8) return 3
@@ -132,6 +218,12 @@ $(document).ready(function() {
     #dash .rc-refresh-btn:hover { color: #003b94; }
     #dash .rc-class-error { margin: 8px 14px; padding: 8px 12px; background: #fee2e2; border: 1px solid #fca5a5; border-radius: 6px; color: #991b1b; font-size: 12px; font-weight: 500; }
     #dash .rc-retry-btn { margin-left: 8px; padding: 2px 10px; border: 1px solid #b91c1c; border-radius: 4px; background: white; color: #991b1b; font-size: 12px; cursor: pointer; }
+
+    #dash .rc-diag { margin: 8px 14px; padding: 10px 12px; background: #f8f9fa; border: 1px solid #e2e5ea; border-radius: 6px; font-size: 12px; }
+    #dash .rc-diag-note { color: #374151; margin-bottom: 6px; }
+    #dash .rc-diag textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 11px; margin-bottom: 6px; }
+    #dash .rc-diag-btn { cursor: pointer; padding: 0 6px; font-size: 11px; color: #0057d9; text-decoration: underline; user-select: none; }
+    #dash [role=button]:focus-visible, #dash .rc-load-all:focus-visible, #dash .rc-retry-btn:focus-visible { outline: 2px solid #0057d9; outline-offset: 2px; }
 
     #dash .rc-spacer { flex: 1; }
     #dash .rc-topbar-btn {
@@ -395,7 +487,7 @@ $(document).ready(function() {
     @media print {
       body > *:not(#dash) { display: none !important; }
       #dash { position: static !important; overflow: visible !important; height: auto !important; }
-      #dash .rc-topbar-btn { display: none !important; }
+      #dash .rc-topbar-btn, #dash .rc-refresh-btn, #dash .rc-retry-btn, #dash .rc-diag-btn, #dash .rc-diag, #dash .rc-load-all { display: none !important; }
       #dash .rc-staff-body,
       #dash .rc-activity-body,
       #dash .rc-summary-detail { display: block !important; }
@@ -452,6 +544,18 @@ $(document).ready(function() {
     updateStats()
   }
 
+  // The dashboard's buttons are <div>/<span>s. Make them reachable with Tab and
+  // usable with Enter/Space, and give icon-only ones a spoken name.
+  function asButton($el, label) {
+    $el.attr({ role: 'button', tabindex: 0 })
+    if (label) $el.attr('aria-label', label)
+    return $el
+  }
+  $('#dash').on('keydown', '[role=button]', function(e) {
+    if (e.target !== this) return // ignore keys pressed inside a nested button
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).click() }
+  })
+
   function clockTime() {
     var d = new Date()
     return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2)
@@ -468,16 +572,17 @@ $(document).ready(function() {
 
   // Refetch everything for the semester on screen: classes, tasks, reports, GPAs.
   function refreshAll() {
+    if (!selectCycle.val()) { loadStartup(); return } // nothing loaded yet: start again
     overallGpaCache = {}
     queue.length = 0 // drop any classes still waiting from the previous load
     $('#rc-cycle-' + selectCycle.val()).remove()
     loadCycle()
   }
   window.rcRefreshAll = refreshAll
-  $('<div>').addClass('rc-topbar-btn').text('↻ Refresh').attr('title', 'Fetch everything again from Compass').click(refreshAll).appendTo(topbar)
+  asButton($('<div>').addClass('rc-topbar-btn').text('↻ Refresh').attr('title', 'Fetch everything again from Compass').click(refreshAll)).appendTo(topbar)
 
   if (Compass.organisationUserRoles.ReportsAdmin) {
-    $('<div>').addClass('rc-topbar-btn').text('Expand all').click(function() {
+    asButton($('<div>').addClass('rc-topbar-btn').text('Expand all')).click(function() {
       var isExpand = $(this).text() === 'Expand all'
       $(this).text(isExpand ? 'Collapse all' : 'Expand all')
       if (isExpand) {
@@ -491,11 +596,11 @@ $(document).ready(function() {
     }).appendTo(topbar)
   }
 
-  $('<div>').addClass('rc-topbar-btn primary').html('🖨 Print').click(function() {
+  asButton($('<div>').addClass('rc-topbar-btn primary').text('🖨 Print')).click(function() {
     window.print()
   }).appendTo(topbar)
 
-  $('<div>').addClass('rc-topbar-btn close-btn').text('✕ Close').click(function() {
+  asButton($('<div>').addClass('rc-topbar-btn close-btn').text('✕ Close')).click(function() {
     window.single = false
     window.rcRefreshAll = null
     $('#dash').remove()
@@ -526,47 +631,25 @@ $(document).ready(function() {
 
   var cycleContainer = $('<div>').attr('id', 'rc-cycles').appendTo(body)
 
-  // The single Progress Report cycle ID used for Excellence & Endeavour GPA.
-  //
-  // Why this exists: GetResultsByCycleAndActivity (the subject-specific GPA
-  // endpoint) requires a Progress Report cycle id. Progress Report cycles
-  // run on their own schedule, separate from Semester Report cycles, so
-  // there's no reliable way to match them by date. Instead we just take
-  // whichever Progress Report cycle started most recently — the same
-  // "use the current one" approach Class Dashboard already uses for
-  // Learning Tasks via its isRelevant flag.
-  //
-  // IMPORTANT: this must be loaded BEFORE any class tries to use it.
-  // Earlier versions fetched this in the background while classes were
-  // already loading, which was a race condition — fast-loading classes
-  // would ask for the GPA before this had arrived, and silently get
-  // "No Progress Report cycle found". Fixing the order, not just the
-  // lookup, is what actually fixes the bug.
-  var currentProgressCycleId = null
-
-  function pickMostRecentCycle(cycles) {
-    if (!cycles.d || !cycles.d.length) return null
-    return cycles.d.reduce(function(latest, c) {
-      return (!latest || new Date(c.start) > new Date(latest.start)) ? c : latest
-    }, null)
+  // Load the Semester Report cycles (fills the dropdown), then load the classes.
+  function loadStartup() {
+    $('#rc-startup-error').remove()
+    getCycles().done(function(cycles) {
+      selectCycle.empty()
+      loadCycles(cycles)
+      if (!selectCycle.children().length) {
+        $('<div>').attr('id', 'rc-startup-error').addClass('rc-class-error')
+          .text('Compass has no report cycles for you to check yet.').prependTo(cycleContainer)
+        return
+      }
+      selectCycle.change()
+    }).fail(function(xhr) {
+      var box = $('<div>').attr('id', 'rc-startup-error').addClass('rc-class-error').prependTo(cycleContainer)
+      $('<span>').text('Could not load the report cycles from Compass' + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '') + '. Check you are still signed in to Compass, then press Retry. ').appendTo(box)
+      $('<button>').addClass('rc-retry-btn').text('Retry').click(loadStartup).appendTo(box)
+    })
   }
-
-  // Load everything Reports Check needs up front, in the correct order:
-  // 1. Semester Report cycles (populates the dropdown)
-  // 2. Progress Report cycles (published + open, merged, pick most recent)
-  // Only once BOTH are ready do we let the dropdown trigger loading classes.
-  $.when(getCycles(), getProgress(), getOpenProgress()).done(function(cycles, published, open) {
-    loadCycles(cycles[0])
-
-    var publishedCycle = pickMostRecentCycle(published[0])
-    var openCycle       = pickMostRecentCycle(open[0])
-    var best = [publishedCycle, openCycle].filter(Boolean).sort(function(a, b) {
-      return new Date(b.start) - new Date(a.start)
-    })[0]
-    currentProgressCycleId = best ? best.id : null
-
-    selectCycle.change() // now safe to start loading classes
-  })
+  loadStartup()
 
   // ── API: Cycles ───────────────────────────────────────────────────────────
   function getCycles() {
@@ -576,26 +659,9 @@ $(document).ready(function() {
     })
   }
   function loadCycles(cycles) {
-    $.each(cycles.d, function(i, n) {
+    $.each((cycles && cycles.d) || [], function(i, n) {
       var opt = $('<option>').val(n.id).attr('data-start', n.start).text(n.name + ' ' + n.year).appendTo(selectCycle)
       if (i === 0) opt.attr('selected', 'selected')
-    })
-    // selectCycle.change() is now called once, after Progress Report
-    // cycles have also loaded — see the $.when() block above.
-  }
-
-  // Fetches both published and currently-open Progress Report cycles.
-  // pickMostRecentCycle (above) decides which one to actually use.
-  function getProgress() {
-    return $.ajax("/Services/Gpa.svc/GetPublishedCycles", {
-      data: JSON.stringify({ page: 1, start: 0, limit: 25 }),
-      contentType: 'application/json', type: 'POST'
-    })
-  }
-  function getOpenProgress() {
-    return $.ajax("/Services/Gpa.svc/GetOpenCycles", {
-      data: JSON.stringify({ page: 1, start: 0, limit: 25 }),
-      contentType: 'application/json', type: 'POST'
     })
   }
 
@@ -612,10 +678,15 @@ $(document).ready(function() {
       var cycle = $('<div>').addClass('rc-cycle').attr('id', `rc-cycle-${cycleId}`).appendTo(cycleContainer)
       renderStaffBlock(cycle, Compass.organisationUserId, selectCycle.children('option:selected').text(), cycleId)
       if (Compass.organisationUserRoles.ReportsAdmin) {
-        $('<button>').addClass('rc-load-all').html('👥 Load All Staff').click(function() {
-          cycle.empty()
-          getStaff(cycleId).done((users) => loadStaff(users, cycleId, cycle))
-          $(this).remove()
+        $('<button>').addClass('rc-load-all').text('👥 Load All Staff').click(function() {
+          var btn = $(this)
+          btn.prop('disabled', true).text('Loading staff…')
+          getStaff(cycleId).done(function(users) {
+            cycle.empty()
+            loadStaff(users, cycleId, cycle)
+          }).fail(function(xhr) {
+            btn.prop('disabled', false).text('👥 Load All Staff — failed' + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '') + ', click to retry')
+          })
         }).appendTo(cycle)
       }
     }
@@ -623,31 +694,41 @@ $(document).ready(function() {
 
   function renderStaffBlock(container, userId, name, cycleId) {
     var block = $('<div>').addClass('rc-staff-block open').appendTo(container)
-    var hdr = $('<div>').addClass('rc-staff-header').appendTo(block)
+    var hdr = asButton($('<div>').addClass('rc-staff-header')).appendTo(block)
     $('<span>').addClass('rc-chevron').text('▶').appendTo(hdr)
     $('<div>').addClass('rc-staff-name').text(name).appendTo(hdr)
     var pill = $('<div>').addClass('rc-staff-pill loading').text('Loading…').appendTo(hdr)
     if (Compass.organisationUserRoles.ReportsAdmin) {
-      $('<div>').addClass('rc-email-btn').text('✉ Email').click(function(e) {
+      asButton($('<div>').addClass('rc-email-btn').text('✉ Email')).click(function(e) {
         e.stopPropagation()
-        getUser(userId).done((u) => emailUser(u, cycleId))
+        getUser(userId).done((u) => emailUser(u, cycleId)).fail(function() {
+          alert('Could not look up this staff member in Compass. Please try again.')
+        })
       }).appendTo(hdr)
     }
     hdr.click(function() { block.toggleClass('open') })
     var pb = $('<div>').addClass('rc-progress-bar').appendTo(block)
     var pf = $('<div>').addClass('rc-progress-fill').appendTo(pb)
     var staffBody = $('<div>').addClass('rc-staff-body').appendTo(block)
-    getActivities(cycleId, userId).done(function(data) {
-      loadActivities(data, userId, cycleId, staffBody, pill, pf)
-    }).fail(function(xhr) {
+    function staffFailure(what) {
       pill.removeClass('loading warning complete').addClass('error').text('Failed')
       pf.css('width', '100%')
       var box = $('<div>').addClass('rc-class-error').appendTo(staffBody)
-      $('<span>').text('Failed to load: class list' + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ') ' : ' ')).appendTo(box)
+      $('<span>').text('Failed to load: ' + what + '. Press Retry; if it keeps failing, tell your data leader. ').appendTo(box)
       $('<button>').addClass('rc-retry-btn').text('Retry').click(function() {
         block.remove()
         renderStaffBlock(container, userId, name, cycleId)
       }).appendTo(box)
+    }
+    getActivities(cycleId, userId).done(function(data) {
+      try {
+        loadActivities(data, userId, cycleId, staffBody, pill, pf)
+      } catch (e) {
+        if (window.console) console.error('[Reports Check]', e)
+        staffFailure('could not read the class list (' + (e && e.message ? e.message : e) + ')')
+      }
+    }).fail(function(xhr) {
+      staffFailure('class list' + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : ''))
     })
   }
 
@@ -681,8 +762,14 @@ $(document).ready(function() {
       var detail = $(this).next('.rc-summary-detail').text().trim()
       lines.push(label + (detail ? ' — ' + detail : ''))
     })
-    if (lines.length) {
-      window.location.href = `mailto:${user.d.userEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\n'))}`
+    var addr = user && user.d && user.d.userEmail
+    if (lines.length && !addr) {
+      alert('Compass has no email address for ' + ((user && user.d && user.d.userDisplayName) || 'this staff member') + '.')
+    } else if (lines.length) {
+      // Very long mailto: links are cut off by mail programs; keep the body short.
+      var bodyText = lines.join('\n')
+      if (bodyText.length > 1500) bodyText = bodyText.slice(0, 1500) + '\n… (more issues in Reports Check)'
+      window.location.href = `mailto:${addr}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`
     } else {
       alert((user.d.userDisplayName || 'This staff member') + ' has no outstanding issues.')
     }
@@ -724,15 +811,15 @@ $(document).ready(function() {
       updateStats()
 
       var actDiv = $('<div>').addClass('rc-activity').appendTo(staffBody)
-      var actHdr = $('<div>').addClass('rc-activity-header').click(function() {
+      var actHdr = asButton($('<div>').addClass('rc-activity-header')).click(function() {
         actDiv.toggleClass('open')
       }).appendTo(actDiv)
 
       var dot = $('<div>').addClass('rc-act-status-dot dot-blue').appendTo(actHdr)
-      $('<div>').addClass('rc-act-name').html(
-        `<a href="/Organise/Activities/Activity.aspx#activity/${activityId}" target="_blank">${actName}</a>` +
-        ` <span class="rc-act-subject">— ${subjectName}</span>`
-      ).appendTo(actHdr)
+      var actNameEl = $('<div>').addClass('rc-act-name').appendTo(actHdr)
+      $('<a>').attr({ href: '/Organise/Activities/Activity.aspx#activity/' + encodeURIComponent(activityId), target: '_blank', rel: 'noopener' })
+        .text(actName).click(function(e) { e.stopPropagation() }).appendTo(actNameEl)
+      $('<span>').addClass('rc-act-subject').text(' — ' + subjectName).appendTo(actNameEl)
       var katsDiv  = $('<div>').addClass('rc-kats').appendTo(actHdr)
       var elemDiv  = $('<div>').appendTo(actHdr)
 
@@ -749,12 +836,20 @@ $(document).ready(function() {
         var rows = {} // key -> { row, detail, names: [], sev }
         return {
           grp: grp, body: body, rows: rows,
+          // Empty the group for a re-render. Must clear the SAME rows object
+          // that add() writes to: assigning a new {} to group.rows (as
+          // renderIssues used to) left add() and group.rows pointing at
+          // different objects, so any task-level issue threw a TypeError.
+          reset: function() {
+            body.empty()
+            Object.keys(rows).forEach(function(k) { delete rows[k] })
+          },
           totalCount: function() {
             return Object.keys(rows).reduce((sum, k) => sum + rows[k].names.length, 0)
           },
           add: function(key, name, sev) {
             if (!rows[key]) {
-              var row = $('<div>').addClass('rc-summary-row').appendTo(body)
+              var row = asButton($('<div>').addClass('rc-summary-row')).appendTo(body)
               $('<span>').addClass('rc-summary-chevron').text('▶').appendTo(row)
               $('<span>').addClass('rc-summary-row-label').text(key).appendTo(row)
               var count = $('<span>').addClass(`rc-summary-count ${sev}`).appendTo(row)
@@ -783,7 +878,7 @@ $(document).ready(function() {
       // not an issue list. GPA is the overall GPA (same as the Advisory Rubric
       // Calculator); the exam must be finished — see the rules below.
       var excendPanel = $('<div>').addClass('rc-excend-panel').appendTo(actBody)
-      var excendHdr   = $('<div>').addClass('rc-excend-hdr').appendTo(excendPanel)
+      var excendHdr   = asButton($('<div>').addClass('rc-excend-hdr')).appendTo(excendPanel)
       $('<span>').text('🏆 Excellence & Endeavour').appendTo(excendHdr)
       var excendCounts = $('<span>').addClass('rc-excend-counts').appendTo(excendHdr)
       var excendBody   = $('<div>').addClass('rc-excend-body').hide().appendTo(excendPanel)
@@ -800,8 +895,8 @@ $(document).ready(function() {
       var storedTaskData, storedReportData, storedEnrolments
 
       function renderIssues() {
-        ltGroup.body.empty();  ltGroup.rows  = {}
-        semGroup.body.empty(); semGroup.rows = {}
+        ltGroup.reset()
+        semGroup.reset()
         excendBody.empty()
         dot.removeClass('dot-red dot-amber').addClass('dot-blue')
         katsDiv.empty(); elemDiv.empty()
@@ -845,12 +940,6 @@ $(document).ready(function() {
       // Limitation: Reports Check works one class at a time, so this checks
       // the tasks of THIS class only. A student must also be checked in each
       // of their other classes before an award is confirmed.
-
-      // Same exam test as the Advisory Rubric Calculator: "exam"/"examination"
-      // as a whole word in the task name (so not "example").
-      function isExamTask(t) {
-        return /\bexam(s|ination|inations)?\b/i.test((t && t.name) || '')
-      }
 
       function processExcellenceEndeavour(results, taskData, cycleId) {
         // userId -> { allSubmitted, allGradesEntered, examFinished }
@@ -971,9 +1060,10 @@ $(document).ready(function() {
           var t = this
 
           katCount++
+          var taskName = t.name || ''
           // Real task name on the pill, truncated so it doesn't blow out the row
-          var shortName = t.name.length > 28 ? t.name.slice(0, 26) + '…' : t.name
-          var kat = $('<div>').addClass('rc-kat').text(shortName).attr('title', t.name).appendTo(katsDiv)
+          var shortName = taskName.length > 28 ? taskName.slice(0, 26) + '…' : (taskName || '(unnamed task)')
+          var kat = $('<div>').addClass('rc-kat').text(shortName).attr('title', taskName).appendTo(katsDiv)
 
           function ltErr(key)  { ltGroup.add(key, null, 'error');   ltGroup.rows[key].names = ['—']; ltGroup.rows[key].count.text('error'); ltGroup.rows[key].detail.text(key); if (!kat.hasClass('error')) kat.addClass('error'); markSeverity('error') }
           function ltWarn(key) { ltGroup.add(key, null, 'warning'); ltGroup.rows[key].names = ['—']; ltGroup.rows[key].count.text('warning'); ltGroup.rows[key].detail.text(key); if (!kat.hasClass('error') && !kat.hasClass('warning')) kat.addClass('warning'); markSeverity('warning') }
@@ -996,7 +1086,7 @@ $(document).ready(function() {
           if (t.taskReportDescription && t.taskReportDescription.includes("\n\n")) {
             ltWarn(`${shortName}: extra blank line in description`)
           }
-          if (!(t.name.startsWith("Key Assessment Task") || t.name.startsWith("Unit") || t.name.startsWith("Exam") || t.name.startsWith("SAC") || t.name.startsWith("Semester") || t.name.startsWith("Structured"))) {
+          if (!(taskName.startsWith("Key Assessment Task") || taskName.startsWith("Unit") || taskName.startsWith("Exam") || taskName.startsWith("SAC") || taskName.startsWith("Semester") || taskName.startsWith("Structured"))) {
             ltWarn(`${shortName}: does not follow naming format`)
           }
           // "Title on Report" is genuinely optional in Compass — a task that
@@ -1019,7 +1109,7 @@ $(document).ready(function() {
           if (t.showTaskDueDates) {
             ltWarn(`${shortName}: shows due date on report — untick Display Task Due Dates`)
           }
-          if (t.name.includes(" : ") || titleOnReport.includes(" : ")) {
+          if (taskName.includes(" : ") || titleOnReport.includes(" : ")) {
             ltWarn(`${shortName}: space before colon in name`)
           }
           if (!t.dueDateTimestamp) {
@@ -1065,32 +1155,9 @@ $(document).ready(function() {
           elemPill = $('<div>').addClass('rc-elem-pill complete').text('Complete').appendTo(elemDiv)
         }
 
-        // Submission data from the Learning Tasks (cross-referenced by numeric
-        // student id, as in Andrew's loadGPA pattern), kept PER TASK so a
-        // 'Not Submitted' report line is only compared with the task it is for.
-        //
-        // A report line is matched to its task by line.itemName against the
-        // task's "Title on Report" (taskTitleOnReport, else name), ignoring
-        // case and spacing. UNVERIFIED against live Compass data: if exactly
-        // one task matches, the check is exact. If none or several match, we
-        // fall back to "submitted on ANY of the candidate tasks" and say the
-        // match is approximate in the message.
-        function taskKey(x) { return String(x || '').replace(/\s+/g, ' ').trim().toLowerCase() }
-        var submittedAny = {}  // userId -> true if submitted (status 3 or 4) on any task in THIS cycle
-        var tasksByTitle = {}  // title key -> [ { label, submitted: { userId: true } } ]
-        $.each(tasksForCycle(taskData, cycleId), function() {
-          var label = this.taskTitleOnReport || this.name || ''
-          var entry = { label: label, submitted: {} }
-          $.each(this.students, function() {
-            if (this.submissionStatus === 3 || this.submissionStatus === 4) {
-              entry.submitted[this.userId] = true
-              submittedAny[this.userId] = true
-            }
-          })
-          var key = taskKey(label)
-          if (!tasksByTitle[key]) tasksByTitle[key] = []
-          tasksByTitle[key].push(entry)
-        })
+        // Submission data kept PER TASK so a 'Not Submitted' report line is
+        // only compared with the task it is for (see matchReportLine).
+        var taskIndex = buildTaskIndex(taskData, cycleId)
 
         $.each(results.d.entities, function() {
           var studentName = this.name
@@ -1115,7 +1182,7 @@ $(document).ready(function() {
             // ── "Absent" exam result — Learning Task issues, not Semester Reporting ──
             // (this reflects a task-grading outcome on a Semester Exam, same family as
             // Not Assessed and the submitted/Not Submitted mismatch below)
-            if (displayValue === 'Absent' && itemName.toLowerCase().includes('semester exam')) {
+            if (displayValue === 'Absent' && (itemName.toLowerCase().includes('semester exam') || /exam/.test(matchReportLine(taskIndex, itemName, fieldName).how))) {
               var k2 = `${fieldName}: 'Absent' exam result — confirm this is correct`
               ltGroup.add(k2, studentName, 'warning')
               markSeverity('warning')
@@ -1132,7 +1199,7 @@ $(document).ready(function() {
             // ── Marked submitted on a task but report shows Not Submitted ──
             // (Compass Learning Task issues — this is a task/report mismatch)
             if (displayValue === 'Not Submitted') {
-              var cands = itemName ? (tasksByTitle[taskKey(itemName)] || []) : []
+              var cands = matchReportLine(taskIndex, itemName, fieldName).cands
               var next = 'fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass'
               var k3 = null
               if (cands.length === 1) {
@@ -1143,9 +1210,9 @@ $(document).ready(function() {
                 }
               } else {
                 // Approximate: no unique task match, so use the student's other tasks.
-                var someSubmitted = cands.length ? cands.some(function(c) { return c.submitted[studentId] }) : submittedAny[studentId]
+                var someSubmitted = cands.length ? cands.some(function(c) { return c.submitted[studentId] }) : taskIndex.submittedAny[studentId]
                 if (someSubmitted) {
-                  k3 = `${fieldName}: marked submitted on a task but report shows 'Not Submitted' (task match approximate) — ${next}`
+                  k3 = `${fieldName}: may be a false alarm — we couldn't tell which task this line is for. The student has submitted another task but this line says 'Not Submitted'. Check the Grid View for the right task, ${next.charAt(0).toLowerCase() + next.slice(1)}`
                 }
               }
               if (k3) {
@@ -1167,14 +1234,35 @@ $(document).ready(function() {
         overallGpaCache = {}
         queueTask(loadClass)
       }
-      $('<span>').addClass('rc-refresh-btn').text('↻').attr('title', 'Refresh this class').click(function(e) {
+      asButton($('<span>').addClass('rc-refresh-btn').text('↻').attr('title', 'Refresh this class'), 'Refresh this class').click(function(e) {
         e.stopPropagation()
         reload()
       }).appendTo(actHdr)
 
+      // Diagnostics: shows how report lines were matched to tasks, with no
+      // student names, ids or grades, so it is safe to send to the data leader.
+      var diagBox = $('<div>').addClass('rc-diag').hide().prependTo(actBody)
+      asButton($('<span>').addClass('rc-diag-btn').text('Diagnostics').attr('title', 'Show details you can send to the data leader (no student names)'), 'Show diagnostics for this class').click(function(e) {
+        e.stopPropagation()
+        if (diagBox.css('display') !== 'none') { diagBox.hide(); return }
+        var text
+        try { text = diagnosticsText(storedReportData, storedTaskData, cycleId) } catch (err) { text = 'Could not build diagnostics: ' + (err && err.message ? err.message : err) }
+        diagBox.empty()
+        $('<div>').addClass('rc-diag-note').text('No student names, ids or grades are included. Copy this and send it to your data leader.').appendTo(diagBox)
+        var ta = $('<textarea>').attr({ readonly: 'readonly', rows: 12, 'aria-label': 'Diagnostics text' }).val(text).appendTo(diagBox)
+        $('<button>').addClass('rc-retry-btn').text('Copy').click(function(ev) {
+          ev.stopPropagation()
+          ta[0].select()
+          try { if (navigator.clipboard) navigator.clipboard.writeText(text) } catch (x) { /* select() is enough to Ctrl+C */ }
+        }).appendTo(diagBox)
+        diagBox.show()
+        actDiv.addClass('open')
+      }).appendTo(actHdr)
+
       function showFailure(what, status) {
         dot.removeClass('dot-blue dot-green dot-amber').addClass('dot-red')
-        errBox.empty().append($('<span>').text('Failed to load: ' + what + (status ? ' (HTTP ' + status + ') ' : ' ')))
+        dot.attr('title', 'Could not load')
+        errBox.empty().append($('<span>').text('Failed to load: ' + what + (status ? ' (HTTP ' + status + ')' : '') + '. Press Retry; if it keeps failing, tell your data leader. '))
         $('<button>').addClass('rc-retry-btn').text('Retry').click(function(e) {
           e.stopPropagation()
           reload()
@@ -1190,6 +1278,7 @@ $(document).ready(function() {
           count++
           pf.css('width', (count / total * 100) + '%')
         }
+        dot.attr('title', dot.hasClass('dot-red') ? 'Has errors' : dot.hasClass('dot-amber') ? 'Has warnings' : dot.hasClass('dot-green') ? 'No issues found' : 'Loading')
         recomputeStats()
         var dots = staffBody.find('.rc-act-status-dot')
         if (dots.filter('.dot-blue').length) return // other classes still loading
@@ -1259,30 +1348,6 @@ $(document).ready(function() {
     })
   }
   function loadEnrolments(results) { return results.d.map(s => s.uid) }
-
-  // ── GPA (for Excellence & Endeavour) ────────────────────────────────────────
-  // Pulls the subject-specific GPA from the Progress Report for this class —
-  // NOT the school-wide overall GPA used in the Advisory Rubric Calculator.
-  // Andrew's original script also had a "Work Habits" fallback method; per
-  // a deliberate decision, this rebuild uses ONLY the Progress Report GPA.
-  function getGPA(activityId, progressCycleId) {
-    return $.ajax("/Services/Gpa.svc/GetResultsByCycleAndActivity", {
-      data: JSON.stringify({ cycleId: progressCycleId, entityId: activityId, editing: false }),
-      contentType: 'application/json', type: 'POST'
-    })
-  }
-  function loadGPA(results, userId) {
-    try {
-      return results.d.entities
-        .filter(s => s.id == userId)[0] // match student by numeric id
-        .results.map(r => [r.result, results.d.aoas.filter(a => a.id == r.id)])
-        .map(a => a[1][0].options.filter(b => b.id == a[0]))
-        .map(a => a[0].value)
-        .filter(x => x)
-    } catch {
-      return false // no Progress Report GPA available for this student
-    }
-  }
 
   // ── Reports ───────────────────────────────────────────────────────────────
   function getReports(entityId, cycleId) {

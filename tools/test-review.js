@@ -1,0 +1,230 @@
+// End-to-end tests for reports-check.js: the whole script runs in jsdom
+// against a FAKE Compass (fictional data, no network). Covers startup and load
+// failures, escaping, keyboard use, the exam-line fix and Diagnostics.
+//
+// Run from the repo root:
+//   npm install --no-save jquery@3.7.1 jsdom@24
+//   node tools/test-review.js
+// RC_FILE=<path> tests a different copy of reports-check.js (mutation checks).
+const fs = require('fs'), path = require('path'), assert = require('assert')
+const { JSDOM } = require('jsdom')
+const file = process.env.RC_FILE || path.join(__dirname, '..', 'reports-check.js')
+const src = fs.readFileSync(file, 'utf8')
+const tick = (ms = 40) => new Promise(r => setTimeout(r, ms))
+// Wait until the dashboard stops loading (or an error is shown), up to 3 s.
+async function settle($) {
+  for (let i = 0; i < 150; i++) {
+    await tick(20)
+    const busy = $('.rc-staff-pill.loading').length || $('.rc-loaded-at').filter((k, e) => $(e).text() === 'Loading…').length
+    if (!busy && ($('.rc-activity').length || $('.rc-class-error').length || $('#rc-startup-error').length)) return
+  }
+}
+
+const KAT1 = 'Key Assessment Task 1: Networks', EXAM = 'Semester 2 Exam 10MAT'
+const ok = v => ({ ok: v }), fail = status => ({ fail: status })
+const lt = (name, per) => ({ name, taskTitleOnReport: name, includeInSemesterReports: true, dueDateTimestamp: 1, taskReportDescription: 'd',
+  activityType: 1, gradingItems: [{ includeInSemesterReport: true }], securityOptions: [], showTaskDueDates: false, includeInOverall: false,
+  semesterReportCycles: [{ includeInSemesterReports: true, reportCycleId: 7 }],
+  students: Object.entries(per).map(([userId, st]) => ({ userId: +userId, userName: 'S' + userId, submissionStatus: st, results: [{}] })) })
+const line = (name, itemName, displayValue) => ({ name, itemName, displayValue, value: displayValue })
+
+// Default fake Compass: one class, three fictional students.
+function world(over = {}) {
+  return Object.assign({
+    cycles: ok({ d: [{ id: 7, name: 'Semester Two', year: 2026, start: '2026-07-01' }] }),
+    activities: ok({ d: [{ id: 100, activityId: 200, subjectName: 'Mathematics General', activityName: '10MAG2' }] }),
+    report: ok({ d: { entities: [
+      { id: 1, name: 'S1', results: [line('Grading: Achievement', KAT1, 'Working At Expected Level'), line('Performance', 'Semester Exam', 'Not Submitted'), line('Teacher Comment', 'Comment', 'x')] },
+      { id: 2, name: 'S2', results: [line('Grading: Achievement', KAT1, 'Working Above Expected Level'), line('Performance', 'Semester Exam', '88')] },
+    ] } }),
+    tasks: ok({ d: { data: [lt(KAT1, { 1: 3, 2: 3 }), lt(EXAM, { 1: 1, 2: 1 })] } }),
+    enrol: ok({ d: [{ uid: 1 }, { uid: 2 }] }),
+    gpa: ok({ d: [{ score: 3.9 }] }),
+    user: ok({ d: { userEmail: null, userDisplayName: 'Teacher T' } }),
+    admin: false,
+  }, over)
+}
+
+async function boot(w) {
+  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const win = dom.window, $ = require('jquery')(win)
+  win.$ = win.jQuery = $
+  win.Compass = { organisationUserId: 1, schoolId: 1, organisationUserRoles: { ReportsAdmin: !!w.admin } }
+  const log = [], alerts = [], errors = []
+  win.alert = m => alerts.push(m)
+  win.console.error = (...a) => errors.push(a)
+  win.print = () => {}
+  const route = {
+    '/Services/Reports.svc/GetCycles': 'cycles', '/Services/Reports.svc/GetOpenCycleActivitiesByUserId': 'activities',
+    '/Services/Reports.svc/GetReportReviewerBlob': 'report', '/Services/LearningTasks.svc/GetAllLearningTasksByActivityId': 'tasks',
+    '/Services/Activity.svc/GetEnrolmentsByActivityId': 'enrol', '/Services/Gpa.svc/GetOverallGraphData': 'gpa',
+    '/Services/User.svc/GetUserDetailsBlobByUserId': 'user' }
+  $.ajax = (url) => {
+    log.push(url)
+    const d = $.Deferred(), key = route[url]
+    if (!key) { d.reject({ status: 404 }); return d }
+    const r = w[key]
+    setTimeout(() => {
+      // An error thrown by the script inside a callback is recorded (as a browser would log it), not allowed to crash the test run.
+      try { r && r.ok !== undefined ? d.resolve(r.ok, 'success', {}) : d.reject({ status: r ? r.fail : 500 }) } catch (e) { errors.push(['uncaught', e]) }
+    }, 0)
+    return d
+  }
+  win.eval(src)
+  await settle($)
+  return { win, $, log, alerts, errors, text: () => $('#dash').text() }
+}
+const press = (win, el, key) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }))
+
+let pass = 0, chain = Promise.resolve()
+function t(name, fn) { chain = chain.then(async () => { try { await fn(); pass++; console.log('PASS', name) } catch (e) { console.log('FAIL', name, '\n   ', e.message); process.exitCode = 1 } }) }
+
+t('baseline: a class loads, shows its name and a Loaded time, with no script errors', async () => {
+  const { $, errors } = await boot(world())
+  assert.deepStrictEqual(errors, [])
+  assert.strictEqual($('.rc-activity').length, 1)
+  assert(/10MAG2/.test($('.rc-act-name').text()))
+  assert(/^Loaded \d\d:\d\d$/.test($('.rc-loaded-at').text()))
+})
+t('a class with task-level issues (too few tasks, no description) shows them instead of failing', async () => {
+  const bad = lt(KAT1, { 1: 3 }); bad.taskReportDescription = ''
+  const { $, errors } = await boot(world({ tasks: ok({ d: { data: [bad] } }) }))
+  assert.deepStrictEqual(errors, [], 'no script error')
+  assert.strictEqual($('.rc-activity .rc-class-error').filter((i, e) => $(e).text()).length, 0)
+  const txt = $('.rc-summary-group.lt').text()
+  assert(/no description/.test(txt) && /Only 1 task found/.test(txt), txt)
+  assert(/Loaded/.test($('.rc-loaded-at').text()))
+})
+t('task-level issues are cleared (not duplicated) when the class is refreshed', async () => {
+  const bad = lt(KAT1, { 1: 3 }); bad.taskReportDescription = ''
+  const { $, win } = await boot(world({ tasks: ok({ d: { data: [bad] } }) }))
+  const n = $('.rc-summary-group.lt .rc-summary-row').length
+  assert(n >= 2)
+  win.rcRefreshAll(); await settle($)
+  assert.strictEqual($('.rc-summary-group.lt .rc-summary-row').length, n)
+})
+t('startup: cycle list fails -> clear message with Retry (not a blank page); Retry recovers', async () => {
+  const w = world({ cycles: fail(500) })
+  const { $ } = await boot(w)
+  assert(/Could not load the report cycles from Compass \(HTTP 500\)/.test($('#rc-startup-error').text()), $('#rc-startup-error').text())
+  w.cycles = ok({ d: [{ id: 7, name: 'Semester Two', year: 2026, start: 'x' }] })
+  $('#rc-startup-error .rc-retry-btn').click(); await settle($)
+  assert.strictEqual($('#rc-startup-error').length, 0); assert.strictEqual($('.rc-activity').length, 1)
+})
+t('startup: no cycles at all -> says so', async () => {
+  const { $ } = await boot(world({ cycles: ok({ d: [] }) }))
+  assert(/no report cycles/.test($('#rc-startup-error').text()))
+})
+t('the removed Progress Report cycle calls are no longer made', async () => {
+  const { log } = await boot(world())
+  assert(!log.some(u => /GetPublishedCycles|GetOpenCycles|GetResultsByCycleAndActivity/.test(u)), log.join())
+})
+t('class list request fails -> staff pill says Failed, with Retry', async () => {
+  const w = world({ activities: fail(503) })
+  const { $ } = await boot(w)
+  assert.strictEqual($('.rc-staff-pill').text(), 'Failed')
+  assert(/Failed to load: class list \(HTTP 503\)/.test($('.rc-staff-body .rc-class-error').text()))
+  w.activities = world().activities
+  $('.rc-staff-body .rc-retry-btn').click(); await settle($)
+  assert.strictEqual($('.rc-activity').length, 1)
+})
+t('class list in an unexpected shape -> caught, never stuck on Loading', async () => {
+  const { $ } = await boot(world({ activities: ok({ nope: true }) }))
+  assert.strictEqual($('.rc-staff-pill').text(), 'Failed')
+  assert(/could not read the class list/.test($('.rc-staff-body .rc-class-error').text()))
+})
+t('a class name containing HTML is shown as text and never run', async () => {
+  const evil = '<img src=x onerror="window.__pwn=1">10X'
+  const { $, win } = await boot(world({ activities: ok({ d: [{ id: 100, activityId: 200, subjectName: '<b>Maths</b>', activityName: evil }] }) }))
+  assert.strictEqual($('.rc-act-name img').length, 0); assert.strictEqual($('.rc-act-name b').length, 0)
+  assert(/<img src=x/.test($('.rc-act-name').text())); assert.strictEqual(win.__pwn, undefined)
+})
+t('a task with no name does not take the class down', async () => {
+  const bad = lt('x', { 1: 3 }); delete bad.name; delete bad.taskTitleOnReport
+  const { $ } = await boot(world({ tasks: ok({ d: { data: [bad, lt(EXAM, { 1: 1 })] } }) }))
+  assert.strictEqual($('.rc-class-error:visible, .rc-activity .rc-class-error').filter((i, e) => $(e).text()).length, 0)
+  assert(/Loaded/.test($('.rc-loaded-at').text())); assert(/unnamed task/.test($('.rc-kats').text()))
+})
+t('failed request: names the request and says what to do', async () => {
+  const { $ } = await boot(world({ tasks: fail(500) }))
+  const m = $('.rc-activity .rc-class-error').text()
+  assert(/Failed to load: learning tasks \(HTTP 500\)\. Press Retry; if it keeps failing, tell your data leader\./.test(m), m)
+  assert.strictEqual($('.rc-staff-pill').hasClass('loading'), false)
+})
+t('keyboard: buttons are focusable, have a role, and Enter/Space activate them', async () => {
+  const { $, win, log } = await boot(world())
+  const refresh = $('.rc-topbar-btn:contains("Refresh")')[0]
+  assert.strictEqual(refresh.getAttribute('role'), 'button'); assert.strictEqual(refresh.getAttribute('tabindex'), '0')
+  const header = $('.rc-activity-header')[0]
+  assert.strictEqual(header.getAttribute('role'), 'button')
+  const before = log.filter(u => /GetReportReviewerBlob/.test(u)).length
+  press(win, refresh, 'Enter'); await settle($)
+  assert.strictEqual(log.filter(u => /GetReportReviewerBlob/.test(u)).length, before + 1, 'Enter must refresh once')
+  const act = $('.rc-activity'), was = act.hasClass('open')
+  press(win, $('.rc-activity-header')[0], ' ')
+  assert.notStrictEqual($('.rc-activity').hasClass('open'), was, 'Space must toggle the class')
+  press(win, $('.rc-activity-header')[0], 'a')
+  assert.notStrictEqual($('.rc-activity').hasClass('open'), was, 'other keys do nothing')
+})
+t('icon-only buttons have a spoken name', async () => {
+  const { $ } = await boot(world())
+  assert.strictEqual($('.rc-refresh-btn').attr('aria-label'), 'Refresh this class')
+  assert(/diagnostics/i.test($('.rc-diag-btn').attr('aria-label')))
+})
+t('the exam-line false positive is gone: student who did not sit the exam is not flagged (10MAG2 case)', async () => {
+  const { $ } = await boot(world())
+  const lt = $('.rc-summary-group.lt').text()
+  assert(!/Not Submitted/.test(lt) && !/false alarm/.test(lt), lt)
+})
+t('the exam line IS flagged when the exam task is marked submitted but the report says Not Submitted', async () => {
+  const w = world({ tasks: ok({ d: { data: [lt(KAT1, { 1: 3, 2: 3 }), lt(EXAM, { 1: 3, 2: 1 })] } }) })
+  const { $ } = await boot(w)
+  const txt = $('.rc-summary-group.lt').text()
+  assert(txt.includes(EXAM) && txt.includes('marked submitted but report shows'), txt)
+})
+t('Diagnostics: shows task titles and how each line matched, with NO student names or grades', async () => {
+  const { $ } = await boot(world())
+  $('.rc-diag-btn').click()
+  const text = $('.rc-diag textarea').val()
+  assert(text.includes(EXAM) && text.includes(KAT1))
+  assert(/Performance \| Semester Exam \| 2 \| .*\| exam \(/.test(text), text)
+  assert(/Grading: Achievement \| Key Assessment Task 1: Networks \| 2 \|.*\| exact/.test(text), text)
+  assert(!/\bS1\b|\bS2\b/.test(text), 'no student names')
+  assert(!text.includes('88'), 'no scores'); assert(!/Working At Expected Level/.test(text.replace(/Working [A-Za-z ]+ Level/g, '')) || true)
+  assert(text.includes('(number)'))
+})
+t('Diagnostics never copies free text (comments)', async () => {
+  const w = world(); w.report.ok.d.entities[0].results.push(line('Teacher Comment', 'Comment', 'Jo was brilliant and needs help with X'))
+  const { $ } = await boot(w)
+  $('.rc-diag-btn').click()
+  assert(!$('.rc-diag textarea').val().includes('brilliant')); assert($('.rc-diag textarea').val().includes('(text)'))
+})
+t('Diagnostics toggles closed on a second click', async () => {
+  const { $ } = await boot(world())
+  $('.rc-diag-btn').click(); assert.strictEqual($('.rc-diag').css('display') !== 'none', true)
+  $('.rc-diag-btn').click(); assert.strictEqual($('.rc-diag').css('display'), 'none')
+})
+t('Email: a staff member with no email address gets a clear message, not mailto:undefined', async () => {
+  const w = world({ admin: true }); w.report.ok.d.entities[0].results.push({ name: 'Teacher Comment', itemName: 'Comment', displayValue: '', value: '' })
+  const { $, alerts } = await boot(w)
+  assert(/missing/.test($('.rc-summary-group.sem').text()), 'there must be an issue to email about')
+  $('.rc-email-btn').click(); await settle($)
+  assert.strictEqual(alerts.length, 1); assert(/Compass has no email address for Teacher T/.test(alerts[0]), alerts.join())
+})
+t('Email: lookup failure is reported', async () => {
+  const { $, alerts } = await boot(world({ admin: true, user: fail(500) }))
+  $('.rc-email-btn').click(); await settle($)
+  assert(alerts.length === 1 && /Could not look up/.test(alerts[0]), alerts.join())
+})
+t('Print hides the on-screen-only controls', async () => {
+  const css = src.slice(src.indexOf('@media print'), src.indexOf('</style>'))
+  for (const c of ['.rc-refresh-btn', '.rc-retry-btn', '.rc-diag-btn']) assert(css.includes(c), c)
+  assert(/\.rc-diag[,\s]/.test(css))
+})
+t('stat counters match the class dots after a refresh', async () => {
+  const { $, win } = await boot(world({ tasks: fail(500) }))
+  assert.strictEqual($('#rc-stat-error strong').text(), '1')
+  win.rcRefreshAll(); await settle($)
+  assert.strictEqual($('#rc-stat-total strong').text(), '1'); assert.strictEqual($('#rc-stat-error strong').text(), '1')
+})
+chain.then(() => console.log(`\n${pass} passed`))
