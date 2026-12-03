@@ -15,7 +15,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'reports-check.js'), 'utf
 // Pull the real functions out of the production file
 const a = src.indexOf('function tasksForCycle')
 const aEnd = src.indexOf('function getMinTasks')
-const b = src.indexOf('function isExamTask')
+const b = src.indexOf('function processExcellenceEndeavour')
 const bEnd = src.indexOf('function processTaskIssues')
 assert(a > 0 && aEnd > a && b > 0 && bEnd > b, 'could not locate functions')
 const g = src.indexOf('// ── Overall GPA')
