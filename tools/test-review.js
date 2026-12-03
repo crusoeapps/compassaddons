@@ -59,12 +59,15 @@ async function boot(w) {
     '/Services/Reports.svc/GetReportReviewerBlob': 'report', '/Services/LearningTasks.svc/GetAllLearningTasksByActivityId': 'tasks',
     '/Services/Activity.svc/GetEnrolmentsByActivityId': 'enrol', '/Services/Gpa.svc/GetOverallGraphData': 'gpa',
     '/Services/User.svc/GetUserDetailsBlobByUserId': 'user' }
+  const gpa = { inflight: 0, max: 0, calls: 0 }
   $.ajax = (url) => {
     log.push(url)
+    if (/GetOverallGraphData/.test(url)) { gpa.inflight++; gpa.calls++; gpa.max = Math.max(gpa.max, gpa.inflight) }
     const d = $.Deferred(), key = route[url]
     if (!key) { d.reject({ status: 404 }); return d }
     const r = w[key]
     setTimeout(() => {
+      if (/GetOverallGraphData/.test(url)) gpa.inflight--
       // An error thrown by the script inside a callback is recorded (as a browser would log it), not allowed to crash the test run.
       try { r && r.ok !== undefined ? d.resolve(r.ok, 'success', {}) : d.reject({ status: r ? r.fail : 500 }) } catch (e) { errors.push(['uncaught', e]) }
     }, 0)
@@ -72,7 +75,7 @@ async function boot(w) {
   }
   win.eval(src)
   await settle($)
-  return { win, $, log, alerts, errors, text: () => $('#dash').text() }
+  return { win, $, log, alerts, errors, gpa, text: () => $('#dash').text() }
 }
 const press = (win, el, key) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }))
 
@@ -226,5 +229,21 @@ t('stat counters match the class dots after a refresh', async () => {
   assert.strictEqual($('#rc-stat-error strong').text(), '1')
   win.rcRefreshAll(); await settle($)
   assert.strictEqual($('#rc-stat-total strong').text(), '1'); assert.strictEqual($('#rc-stat-error strong').text(), '1')
+})
+t('the running version is shown, and matches the version comment at the top of the file', async () => {
+  const { $ } = await boot(world())
+  const shown = $('.rc-version').text()
+  const m = /^version (.+)$/.exec(shown); assert(m, shown)
+  assert(src.split('\n')[0].includes(m[1]), 'header comment: ' + src.split('\n')[0] + ' vs ' + m[1])
+})
+t('GPA lookups: never more than 6 at once, none repeated, all answered', async () => {
+  const many = []; const tasks = [], lines = []
+  for (let i = 1; i <= 30; i++) { many.push({ id: i, name: 'S' + i, results: [line('Grading: Achievement', KAT1, 'Working Above Expected Level')] }) }
+  const per = {}; for (let i = 1; i <= 30; i++) per[i] = 3
+  const w = world({ report: ok({ d: { entities: many } }), tasks: ok({ d: { data: [lt(KAT1, per), lt(EXAM, per)] } }) })
+  const { $, gpa } = await boot(w)
+  for (let i = 0; i < 150 && !/Excellence/.test($('.rc-excend-counts').text()); i++) await tick(20) // lookups finish after the class does
+  assert.strictEqual(gpa.calls, 30); assert(gpa.max <= 6 && gpa.max >= 1, 'max in flight ' + gpa.max)
+  assert(/30 Excellence/.test($('.rc-excend-counts').text()), $('.rc-excend-counts').text())
 })
 chain.then(() => console.log(`\n${pass} passed`))
