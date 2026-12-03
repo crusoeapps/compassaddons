@@ -1,4 +1,4 @@
-// Current version at 2 December 2026
+// Current version at 3 December 2026
 $(document).ready(function() {
 
   if (!window.single) {
@@ -1065,19 +1065,32 @@ $(document).ready(function() {
           elemPill = $('<div>').addClass('rc-elem-pill complete').text('Complete').appendTo(elemDiv)
         }
 
-        // Build userId -> submissionStatus map from Learning Task data
-        // (matches Andrew's loadGPA pattern: cross-reference by numeric id, not name)
-        var submittedIds = {} // userId -> true if submitted (status 3 or 4) on ANY task in THIS cycle
-        var cycleTasks = tasksForCycle(taskData, cycleId)
-        if (cycleTasks.length) {
-          $.each(cycleTasks, function() {
-            $.each(this.students, function() {
-              if (this.submissionStatus === 3 || this.submissionStatus === 4) {
-                submittedIds[this.userId] = true
-              }
-            })
+        // Submission data from the Learning Tasks (cross-referenced by numeric
+        // student id, as in Andrew's loadGPA pattern), kept PER TASK so a
+        // 'Not Submitted' report line is only compared with the task it is for.
+        //
+        // A report line is matched to its task by line.itemName against the
+        // task's "Title on Report" (taskTitleOnReport, else name), ignoring
+        // case and spacing. UNVERIFIED against live Compass data: if exactly
+        // one task matches, the check is exact. If none or several match, we
+        // fall back to "submitted on ANY of the candidate tasks" and say the
+        // match is approximate in the message.
+        function taskKey(x) { return String(x || '').replace(/\s+/g, ' ').trim().toLowerCase() }
+        var submittedAny = {}  // userId -> true if submitted (status 3 or 4) on any task in THIS cycle
+        var tasksByTitle = {}  // title key -> [ { label, submitted: { userId: true } } ]
+        $.each(tasksForCycle(taskData, cycleId), function() {
+          var label = this.taskTitleOnReport || this.name || ''
+          var entry = { label: label, submitted: {} }
+          $.each(this.students, function() {
+            if (this.submissionStatus === 3 || this.submissionStatus === 4) {
+              entry.submitted[this.userId] = true
+              submittedAny[this.userId] = true
+            }
           })
-        }
+          var key = taskKey(label)
+          if (!tasksByTitle[key]) tasksByTitle[key] = []
+          tasksByTitle[key].push(entry)
+        })
 
         $.each(results.d.entities, function() {
           var studentName = this.name
@@ -1118,10 +1131,27 @@ $(document).ready(function() {
 
             // ── Marked submitted on a task but report shows Not Submitted ──
             // (Compass Learning Task issues — this is a task/report mismatch)
-            if (displayValue === 'Not Submitted' && submittedIds[studentId]) {
-              var k3 = `${fieldName}: marked submitted on a task but report shows 'Not Submitted' — fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass`
-              ltGroup.add(k3, studentName, 'warning')
-              markSeverity('warning')
+            if (displayValue === 'Not Submitted') {
+              var cands = itemName ? (tasksByTitle[taskKey(itemName)] || []) : []
+              var next = 'fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass'
+              var k3 = null
+              if (cands.length === 1) {
+                // Exact: this task is submitted but this report line says Not Submitted.
+                if (cands[0].submitted[studentId]) {
+                  var shortTask = cands[0].label.length > 40 ? cands[0].label.slice(0, 38) + '…' : cands[0].label
+                  k3 = `${shortTask} — ${fieldName}: marked submitted but report shows 'Not Submitted' — ${next}`
+                }
+              } else {
+                // Approximate: no unique task match, so use the student's other tasks.
+                var someSubmitted = cands.length ? cands.some(function(c) { return c.submitted[studentId] }) : submittedAny[studentId]
+                if (someSubmitted) {
+                  k3 = `${fieldName}: marked submitted on a task but report shows 'Not Submitted' (task match approximate) — ${next}`
+                }
+              }
+              if (k3) {
+                ltGroup.add(k3, studentName, 'warning')
+                markSeverity('warning')
+              }
             }
           })
         })
