@@ -1,4 +1,4 @@
-// Current version at 4 December 2026 (keep RC_VERSION below in step)
+// Current version at 4 December 2026 (awards fix) (keep RC_VERSION below in step)
 $(document).ready(function() {
 
   if (!window.single) {
@@ -123,11 +123,120 @@ $(document).ready(function() {
     return { cands: cands, how: how }
   }
 
+  // ── Excellence & Endeavour: who passes, and if not, why ───────────────────
+  // One small function per rule, shared by the awards panel and Diagnostics.
+  //   assessAwardStudents  everything except GPA (submitted, results, exam, grades)
+  //   isExamLine           is this report line the exam's, not a KAT's?
+  // Every student ends with ONE outcome (s.final): 'excellence', 'endeavour',
+  // or the first reason they miss out, so the panel can always say why.
+  var AWARD_GPA_MIN = 3.75
+  var AWARD_GRADE_FIELDS = { 'Overall Assessment': true, 'Performance': true, 'Grading: Achievement': true }
+  var AWARD_GOOD_GRADES = { 'Working Above Expected Level': true, 'Working Well Above Expected Level': true }
+  var AWARD_REASON_TEXT = {
+    'not-in-tasks': "not found in this class's tasks",
+    'not-submitted': 'a task is not submitted',
+    'no-result': 'a task has no grade entered',
+    'exam-not-finished': 'exam result not entered',
+    'exam-absent': 'absent for the exam',
+    'not-assessed': 'Not Assessed or Not Submitted on the report',
+    'no-grade': 'no Working-level grade on the report',
+    'gpa-low': 'GPA below ' + AWARD_GPA_MIN,
+    'no-gpa': 'no GPA in Compass'
+  }
+
+  function isNumericText(v) { return /^-?\d+(\.\d+)?$/.test(String(v == null ? '' : v).trim()) }
+
+  // The exam's grade line (named "Performance", or its item name says exam, or
+  // it matches only exam tasks). An exam must be FINISHED but is not graded
+  // for Excellence, which is about the KAT grades.
+  function isExamLine(idx, line) {
+    if (/exam/i.test(line.itemName || '') || line.name === 'Performance') return true
+    var m = matchReportLine(idx, line.itemName, line.name)
+    return m.cands.length > 0 && m.cands.every(function(c) { return c.exam })
+  }
+
+  // Everything except GPA. Returns { students: [...], hasExam, hasTasks }.
+  // Each student: id, name, code (null = passes so far), why (text), kat
+  // (KAT grade lines), overall, exam, excellence, weak (first KAT grade below
+  // Working Above).
+  function assessAwardStudents(reportData, taskData, cycleId) {
+    var idx = buildTaskIndex(taskData, cycleId)
+    var byStudent = {}
+    $.each(tasksForCycle(taskData, cycleId), function() {
+      var exam = isExamTask(this)
+      var label = this.taskTitleOnReport || this.name || '(unnamed task)'
+      $.each(this.students || [], function() {
+        var rec = byStudent[this.userId] || (byStudent[this.userId] = {})
+        var hasResult = !!(this.results && this.results.length)
+        if (exam) {
+          // Exams usually have no online submission: finished = a result is entered.
+          if (!hasResult) rec.examNotFinished = true
+        } else {
+          if (this.submissionStatus !== 3 && this.submissionStatus !== 4 && !rec.notSubmitted) rec.notSubmitted = label
+          if (!hasResult && !rec.noResult) rec.noResult = label
+        }
+      })
+    })
+
+    var students = []
+    $.each((reportData && reportData.d && reportData.d.entities) || [], function() {
+      var s = { id: this.id, name: this.name, code: null, why: '', kat: [], overall: [], exam: [], excellence: false, weak: '' }
+      var notAssessed = false, examAbsent = false
+      $.each(this.results || [], function() {
+        var v = this.displayValue
+        if (v == 'Not Assessed' || v == 'Not Submitted') notAssessed = true
+        if (v == 'Absent' && /exam/i.test((this.itemName || '') + ' ' + (this.name || ''))) examAbsent = true
+        // A bare number (an exam mark) or a blank is not a labelled grade.
+        if (AWARD_GRADE_FIELDS[this.name] && v != null && String(v).trim() !== '' && !isNumericText(v)) {
+          if (this.name === 'Overall Assessment') s.overall.push(v)
+          else if (isExamLine(idx, this)) s.exam.push(v)
+          else s.kat.push({ label: this.itemName || '', grade: v })
+        }
+      })
+
+      var rec = byStudent[s.id]
+      if (!rec) s.code = 'not-in-tasks'
+      else if (rec.notSubmitted) { s.code = 'not-submitted'; s.why = rec.notSubmitted }
+      else if (rec.noResult) { s.code = 'no-result'; s.why = rec.noResult }
+      else if (rec.examNotFinished) s.code = 'exam-not-finished'
+      else if (examAbsent) s.code = 'exam-absent'
+      else if (notAssessed) s.code = 'not-assessed'
+      else if (!s.kat.length && !s.overall.length && !s.exam.length) s.code = 'no-grade'
+
+      // Excellence is judged on the KAT grade lines. Only if the report has no
+      // per-task grade lines at all do we fall back to the Overall Assessment.
+      var judged = s.kat.length ? s.kat : s.overall.map(function(g) { return { label: 'Overall Assessment', grade: g } })
+      s.excellence = judged.length > 0 && judged.every(function(j) { return AWARD_GOOD_GRADES[j.grade] })
+      var weak = judged.filter(function(j) { return !AWARD_GOOD_GRADES[j.grade] })[0]
+      if (weak) s.weak = (weak.label ? weak.label + ': ' : '') + weak.grade
+      s.grades = judged.length ? judged.map(function(j) { return j.grade }) : s.exam
+      s.final = s.code
+      students.push(s)
+    })
+    return { students: students, hasExam: idx.exams.length > 0, hasTasks: idx.tasks.length > 0 }
+  }
+
+  function awardWhy(s) {
+    var t = AWARD_REASON_TEXT[s.code] || s.code
+    return s.why ? t + ': ' + s.why : t
+  }
+
+  // Counts only (no names): outcome -> number of students.
+  function awardCounts(students) {
+    var c = {}
+    $.each(students, function() {
+      var k = this.final || 'endeavour'
+      c[k] = (c[k] || 0) + 1
+      if (this.final === 'endeavour' && this.weak) c['endeavour-held-back-from-excellence-by-a-KAT-grade'] = (c['endeavour-held-back-from-excellence-by-a-KAT-grade'] || 0) + 1
+    })
+    return c
+  }
+
   // Plain-text diagnostics for one class. Contains NO student names, ids or
   // per-student grades: only task titles, the names of the report lines, how
   // many students have each, and the kinds of value seen. Free text (comments)
   // is never copied.
-  function diagnosticsText(reportData, taskData, cycleId) {
+  function diagnosticsText(reportData, taskData, cycleId, finalCounts) {
     var idx = buildTaskIndex(taskData, cycleId)
     var out = ['Reports Check diagnostics (no student names, ids or grades)', '', 'Tasks in this cycle: ' + idx.tasks.length]
     $.each(idx.tasks, function() {
@@ -151,9 +260,17 @@ $(document).ready(function() {
     $.each(lines, function(key, l) {
       var m = matchReportLine(idx, l.item, l.field)
       var vals = Object.keys(l.values)
+      var role = !AWARD_GRADE_FIELDS[l.field] ? '-' : l.field === 'Overall Assessment' ? 'overall (fallback)' : isExamLine(idx, { name: l.field, itemName: l.item }) ? 'exam (not graded)' : 'KAT grade'
       out.push('  - ' + key + ' | ' + l.n + ' | ' + (vals.length > 8 ? vals.slice(0, 8).join(', ') + ', …' : vals.join(', ')) + ' | ' + m.how +
-        (m.cands.length ? ' (' + m.cands.map(function(c) { return c.label }).join('; ') + ')' : ''))
+        (m.cands.length ? ' (' + m.cands.map(function(c) { return c.label }).join('; ') + ')' : '') + ' | award role: ' + role)
     })
+    // Why students do or don't get an award (counts only). Before the GPA
+    // lookups finish, only the task and grade checks are known.
+    var counts = finalCounts
+    var pending = !counts
+    if (!counts) { var a = assessAwardStudents(reportData, taskData, cycleId); counts = awardCounts(a.students); if (!a.hasTasks) counts['no tasks linked to this semester'] = 1; if (!a.hasExam) counts['no exam task found'] = 1 }
+    out.push('', 'Awards check for this class (counts of students, no names)' + (pending ? ' - before GPA:' : ':'))
+    $.each(counts, function(k, n) { out.push('  - ' + (AWARD_REASON_TEXT[k] || k) + ': ' + n) })
     return out.join('\n')
   }
 
@@ -477,6 +594,10 @@ $(document).ready(function() {
       line-height: 1.5;
     }
     #dash .rc-excend-names span { white-space: normal; }
+    #dash .rc-excend-why { margin-top: 8px; font-size: 12px; color: #6b7280; }
+    #dash .rc-excend-why summary { cursor: pointer; font-weight: 500; }
+    #dash .rc-excend-why-sum { margin: 4px 0; }
+    #dash .rc-excend-why-row { padding: 1px 0; }
 
     #dash .rc-load-all {
       display: inline-flex; align-items: center; gap: 6px; margin: 10px 0;
@@ -574,7 +695,7 @@ $(document).ready(function() {
   // ── Top bar ───────────────────────────────────────────────────────────────
   // Shown in the top bar. GitHub Pages and the browser can serve an older copy
   // for up to ~15 minutes after an update; this shows which one is running.
-  var RC_VERSION = '4 December 2026'
+  var RC_VERSION = '4 December 2026 (awards fix)'
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
   $('<span>').addClass('rc-version').text('version ' + RC_VERSION).appendTo(topbar)
@@ -908,11 +1029,13 @@ $(document).ready(function() {
       }
 
       var storedTaskData, storedReportData, storedEnrolments
+      var awardSummary = null // outcome counts from the last awards check (for Diagnostics)
 
       function renderIssues() {
         ltGroup.reset()
         semGroup.reset()
         excendBody.empty()
+        awardSummary = null
         dot.removeClass('dot-red dot-amber').addClass('dot-blue')
         katsDiv.empty(); elemDiv.empty()
 
@@ -927,124 +1050,55 @@ $(document).ready(function() {
         semGroup.renderEmptyIfNone()
       }
 
-      // ── Excellence & Endeavour calculation ──
+      // ── Excellence & Endeavour (semester awards) ──
       //
-      // Rules (Semester awards):
+      // ENDEAVOUR: every task in this cycle submitted (on time or late); the
+      //   exam finished (a result entered: exams usually have no online
+      //   submission; not Absent / Not Assessed / Not Submitted); no Not
+      //   Assessed / Not Submitted anywhere on the report; at least one grade
+      //   on the report; and overall GPA 3.75 or higher. The GPA is the SAME
+      //   number the Advisory Rubric Calculator uses (latest score from
+      //   Gpa.svc/GetOverallGraphData, see getOverallGPA).
+      // EXCELLENCE: Endeavour plus every KAT grade Working Above or Working
+      //   Well Above. The exam's grade and the Overall Assessment line are not
+      //   judged (Overall Assessment only if the report has no per-task grades).
+      // One award per student: Excellence if eligible for both.
       //
-      // ENDEAVOUR — ALL of:
-      //   1. Overall GPA ≥ 3.75. This is the SAME GPA the Advisory Rubric
-      //      Calculator shows: the latest cycle score from
-      //      Gpa.svc/GetOverallGraphData (see getOverallGPA below).
-      //   2. EVERY task in this cycle is submitted (status 3 on time or 4
-      //      late). Exam tasks are the exception: Compass exams usually have
-      //      no online submission, so an exam is "finished" when a result is
-      //      entered and it isn't Absent / Not Assessed / Not Submitted.
-      //   3. EVERY task has a grade actually entered (results.length > 0).
-      //   4. No result anywhere on the report is "Not Assessed"/"Not
-      //      Submitted" (Andrew's "en" flag), and no exam result is "Absent".
-      //
-      // EXCELLENCE — ALL of the Endeavour rules PLUS:
-      //   5. EVERY collected grade value ("Overall Assessment",
-      //      "Performance", "Grading: Achievement") is "Working Above
-      //      Expected Level" or "Working Well Above Expected Level".
-      //
-      // A student can only receive one award: Excellence is checked first,
-      // then Endeavour. Grades are kept per student so they can be printed
-      // next to GPA (abbreviated, e.g. "WWAEL", full text on hover).
+      // The rules live in assessAwardStudents (top of file). This function adds
+      // the GPA, then shows the awards AND, for everyone else, why not.
       //
       // Limitation: Reports Check works one class at a time, so this checks
-      // the tasks of THIS class only. A student must also be checked in each
-      // of their other classes before an award is confirmed.
+      // the tasks of THIS class only. Check a student in each of their classes.
 
       function processExcellenceEndeavour(results, taskData, cycleId) {
-        // userId -> { allSubmitted, allGradesEntered, examFinished }
-        var submissionByStudent = {}
-        // Cycle-scoped: without this, another semester's unsubmitted tasks
-        // would disqualify everyone (see tasksForCycle).
-        var cycleTasks = tasksForCycle(taskData, cycleId)
-        var classHasExam = cycleTasks.some(isExamTask)
-        $.each(cycleTasks, function() {
-          var exam = isExamTask(this)
-          $.each(this.students, function() {
-            var uid = this.userId
-            if (!submissionByStudent[uid]) {
-              submissionByStudent[uid] = { allSubmitted: true, allGradesEntered: true, examFinished: true }
-            }
-            var rec = submissionByStudent[uid]
-            var hasResult = !!(this.results && this.results.length)
-            if (!hasResult) rec.allGradesEntered = false
-            if (exam) {
-              // Exams: finished = result entered. Submission status ignored.
-              if (!hasResult) rec.examFinished = false
-            } else if (this.submissionStatus !== 3 && this.submissionStatus !== 4) {
-              rec.allSubmitted = false
-            }
-          })
-        })
-
-        var candidates = []
-        $.each(results.d.entities, function() {
-          var studentName = this.name
-          var studentId   = this.id
-
-          // Collect every grade line ("Overall Assessment", "Performance",
-          // "Grading: Achievement"); a report can have several.
-          var gradeValues = []
-          var hasFailingGrade = false // any result Not Assessed/Not Submitted
-          var examAbsent = false      // an exam result marked Absent
-
-          $.each(this.results, function() {
-            if (this.name == "Overall Assessment" || this.name == "Performance" || this.name == "Grading: Achievement") {
-              // A bare number (e.g. an exam mark such as 38) is not a
-              // 'Working Above…' grade, so it can never meet the Excellence
-              // grade test; leave it out. A student still needs at least one
-              // labelled grade to be considered at all.
-              if (!/^-?\d+(\.\d+)?$/.test(String(this.displayValue == null ? '' : this.displayValue).trim())) {
-                gradeValues.push(this.displayValue)
-              }
-            }
-            if (this.displayValue == "Not Assessed" || this.displayValue == "Not Submitted") {
-              hasFailingGrade = true
-            }
-            if (this.displayValue == "Absent" && /exam/i.test((this.itemName || '') + ' ' + (this.name || ''))) {
-              examAbsent = true
-            }
-          })
-
-          if (hasFailingGrade || examAbsent) return // disqualifies from any award
-
-          var sub = submissionByStudent[studentId] || { allSubmitted: false, allGradesEntered: false, examFinished: false }
-          if (!(sub.allSubmitted && sub.allGradesEntered && sub.examFinished && gradeValues.length > 0)) return
-
-          // Excellence needs every grade to be Working Above / Well Above.
-          var allExcellenceGrade = gradeValues.every(function(g) {
-            return g === "Working Above Expected Level" || g === "Working Well Above Expected Level"
-          })
-          candidates.push({ id: studentId, name: studentName, grades: gradeValues, excellence: allExcellenceGrade })
-        })
-
-        // Only students who pass everything else need a GPA lookup.
+        var assessed = assessAwardStudents(results, taskData, cycleId)
+        var candidates = assessed.students.filter(function(s) { return !s.code })
         var tok = loadToken
+        // Only students who pass everything else need a GPA lookup.
         $.when.apply($, candidates.map(function(c) { return getOverallGPA(c.id) })).always(function() {
           if (tok !== loadToken) return // a newer load has replaced this one
           var gpas = candidates.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
           var excellenceNames = []
           var endeavourNames  = []
-          var noGpa = 0
 
           candidates.forEach(function(c, i) {
             var gpa = gpas[i]
-            if (typeof gpa !== 'number') { noGpa++; return }
-            if (gpa < 3.75) return
-            var rec = { name: c.name, gpa: gpa, grades: c.grades }
+            if (typeof gpa !== 'number') { c.code = c.final = 'no-gpa'; return }
+            if (gpa < AWARD_GPA_MIN) { c.code = c.final = 'gpa-low'; c.why = 'GPA ' + gpa.toFixed(2); return }
+            var rec = { name: c.name, gpa: gpa, grades: c.grades, note: c.excellence ? '' : c.weak }
+            c.final = c.excellence ? 'excellence' : 'endeavour'
             if (c.excellence) excellenceNames.push(rec)
             else endeavourNames.push(rec)
           })
+          awardSummary = awardCounts(assessed.students)
 
           excendCounts.text(`${excellenceNames.length} Excellence, ${endeavourNames.length} Endeavour`)
 
           // Abbreviate grade text, e.g. "Working Well Above Expected Level" -> "WWAEL"
+          // "Working At" must not collapse to the same letters as "Working Above".
+          var GRADE_ABBR = { 'Working Well Above Expected Level': 'WWAEL', 'Working Above Expected Level': 'WAEL', 'Working At Expected Level': 'WATEL', 'Working Towards Expected Level': 'WTEL' }
           function abbreviate(text) {
+            if (GRADE_ABBR[text]) return GRADE_ABBR[text]
             var matches = text.match(/\b([A-Z])/g)
             return matches ? matches.join('') : text
           }
@@ -1055,7 +1109,7 @@ $(document).ready(function() {
             var grid = $('<div>').addClass('rc-excend-names').appendTo(row)
             students.forEach(function(s) {
               var gradesAbbr = s.grades.map(abbreviate).join('/')
-              var fullText = `${s.name} (GPA ${s.gpa.toFixed(2)}, ${s.grades.join(', ')})`
+              var fullText = `${s.name} (GPA ${s.gpa.toFixed(2)}, ${s.grades.join(', ')})` + (s.note ? ` — not Excellence because ${s.note}` : '')
               $('<span>').attr('title', fullText).text(`${s.name} — GPA ${s.gpa.toFixed(2)} — ${gradesAbbr}`).appendTo(grid)
             })
           }
@@ -1065,11 +1119,22 @@ $(document).ready(function() {
           if (!excellenceNames.length && !endeavourNames.length) {
             $('<div>').addClass('rc-summary-empty').text('No students currently qualify').appendTo(excendBody)
           }
-          if (!classHasExam) {
+          if (!assessed.hasTasks) {
+            $('<div>').addClass('rc-summary-empty').text('No tasks in this class are linked to this semester, so nobody can be checked').appendTo(excendBody)
+          } else if (!assessed.hasExam) {
             $('<div>').addClass('rc-summary-empty').text('No exam task found in this class: the exam could not be checked').appendTo(excendBody)
           }
-          if (noGpa) {
-            $('<div>').addClass('rc-summary-empty').text(`${noGpa} student${noGpa !== 1 ? 's' : ''} passed the task checks but have no GPA in Compass`).appendTo(excendBody)
+
+          // Why everyone else misses out, so "No students currently qualify" is never a mystery.
+          var others = assessed.students.filter(function(s) { return s.code }).sort(function(x, y) { return String(x.name).localeCompare(String(y.name)) })
+          if (others.length) {
+            var tally = {}
+            others.forEach(function(s) { tally[s.code] = (tally[s.code] || 0) + 1 })
+            var summary = Object.keys(tally).map(function(k) { return `${tally[k]} × ${AWARD_REASON_TEXT[k] || k}` }).join('; ')
+            var why = $('<details>').addClass('rc-excend-why').appendTo(excendBody)
+            $('<summary>').text(`Why ${others.length} student${others.length !== 1 ? 's' : ''} did not qualify`).appendTo(why)
+            $('<div>').addClass('rc-excend-why-sum').text(summary).appendTo(why)
+            others.forEach(function(s) { $('<div>').addClass('rc-excend-why-row').text(`${s.name} — ${awardWhy(s)}`).appendTo(why) })
           }
         })
       }
@@ -1267,7 +1332,7 @@ $(document).ready(function() {
         e.stopPropagation()
         if (diagBox.css('display') !== 'none') { diagBox.hide(); return }
         var text
-        try { text = diagnosticsText(storedReportData, storedTaskData, cycleId) } catch (err) { text = 'Could not build diagnostics: ' + (err && err.message ? err.message : err) }
+        try { text = diagnosticsText(storedReportData, storedTaskData, cycleId, awardSummary) } catch (err) { text = 'Could not build diagnostics: ' + (err && err.message ? err.message : err) }
         diagBox.empty()
         $('<div>').addClass('rc-diag-note').text('No student names, ids or grades are included. Copy this and send it to your data leader.').appendTo(diagBox)
         var ta = $('<textarea>').attr({ readonly: 'readonly', rows: 12, 'aria-label': 'Diagnostics text' }).val(text).appendTo(diagBox)

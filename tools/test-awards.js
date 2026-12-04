@@ -21,7 +21,7 @@ assert(a > 0 && aEnd > a && b > 0 && bEnd > b, 'could not locate functions')
 const g = src.indexOf('// ── Overall GPA')
 const gEnd = src.indexOf('function recomputeStats')
 assert(g > 0 && gEnd > g, 'could not locate getOverallGPA')
-const code = 'var loadToken = 0\n' + src.slice(g, gEnd) + '\n' + src.slice(a, aEnd) + '\n' + src.slice(b, bEnd)
+const code = 'var loadToken = 0, awardSummary = null\n' + src.slice(g, gEnd) + '\n' + src.slice(a, aEnd) + '\n' + src.slice(b, bEnd)
 
 const GRADE = { WWA: 'Working Well Above Expected Level', WA: 'Working Above Expected Level', WAT: 'Working At Expected Level', WT: 'Working Towards Expected Level' }
 const CYCLE = 7
@@ -35,14 +35,16 @@ function run(students, tasks, gpas) {
     return d
   }
   const excendBody = $('<div>'), excendCounts = $('<span>')
-  const fn = new Function('$', 'excendBody', 'excendCounts', code + '; return processExcellenceEndeavour')($, excendBody, excendCounts)
-  fn({ d: { entities: students } }, { d: { data: tasks } }, CYCLE)
+  const fn = new Function('$', 'excendBody', 'excendCounts', code + '; return { process: processExcellenceEndeavour, summary: function() { return awardSummary }, diag: diagnosticsText }')($, excendBody, excendCounts)
+  fn.process({ d: { entities: students } }, { d: { data: tasks } }, CYCLE)
   const rows = {}
   excendBody.find('.rc-excend-row').each(function () {
     const tag = $(this).find('.rc-excend-tag').text()
     rows[tag] = $(this).find('.rc-excend-names span').map(function () { return $(this).text().split(' — ')[0] }).get()
   })
-  return { rows, counts: excendCounts.text(), notes: excendBody.find('.rc-summary-empty').map(function () { return $(this).text() }).get() }
+  const why = excendBody.find('.rc-excend-why-row').map(function () { return $(this).text() }).get()
+  const diag = () => fn.diag({ d: { entities: students } }, { d: { data: tasks } }, CYCLE, fn.summary())
+  return { rows, why, diag, summary: fn.summary(), counts: excendCounts.text(), notes: excendBody.find('.rc-summary-empty').map(function () { return $(this).text() }).get() }
 }
 
 const ent = (id, name, grade, extra = []) => ({ id, name, results: [{ name: 'Overall Assessment', displayValue: grade }, ...extra] })
@@ -66,9 +68,9 @@ t('One Working At grade -> Endeavour, not Excellence', () => {
   const r = run([ent(1, 'Ben', GRADE.WAT)], [task('KAT 1', { 1: ok }), task('Exam', { 1: ok })], { 1: [3.8] })
   assert.deepStrictEqual(r.rows, { Endeavour: ['Ben'] })
 })
-t('Mixed grades (one WAT among WWA) -> Endeavour', () => {
-  const s = { id: 1, name: 'Cal', results: [{ name: 'Overall Assessment', displayValue: GRADE.WWA }, { name: 'Performance', displayValue: GRADE.WAT }] }
-  const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: ok })], { 1: [3.8] })
+t('Mixed KAT grades (one WAT among WWA) -> Endeavour', () => {
+  const s = { id: 1, name: 'Cal', results: [{ name: 'Grading: Achievement', itemName: 'KAT 1', displayValue: GRADE.WWA }, { name: 'Grading: Achievement', itemName: 'KAT 2', displayValue: GRADE.WAT }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('KAT 2', { 1: ok }), task('Exam', { 1: ok })], { 1: [3.8] })
   assert.deepStrictEqual(r.rows, { Endeavour: ['Cal'] })
 })
 t('Working Towards still gets Endeavour', () => {
@@ -120,7 +122,7 @@ t("Other semester's unsubmitted task is ignored", () => {
 })
 t('No GPA / GPA request fails -> no award, with a note', () => {
   const r = run([ent(1, 'Max', GRADE.WA), ent(2, 'Ned', GRADE.WA)], [task('KAT 1', { 1: ok, 2: ok }), task('Exam', { 1: ok, 2: ok })], { 1: [], 2: 'fail' })
-  assert.deepStrictEqual(r.rows, {}); assert(r.notes.some(n => n.startsWith('2 students')))
+  assert.deepStrictEqual(r.rows, {}); assert.strictEqual(r.why.filter(x => /no GPA in Compass/.test(x)).length, 2)
 })
 t('Student missing from the task data -> no award', () => {
   const r = run([ent(1, 'Oz', GRADE.WA)], [task('KAT 1', { 99: ok }), task('Exam', { 99: ok })], { 1: [4] })
@@ -154,9 +156,68 @@ t('only numeric lines (no labelled grade at all): no award', () => {
   const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [4] })
   assert.deepStrictEqual(r.rows, {})
 })
-t('a labelled exam grade below Working Above still blocks Excellence', () => {
-  const s = { id: 1, name: 'Di', results: [{ name: 'Grading: Achievement', displayValue: GRADE.WA }, { name: 'Performance', displayValue: GRADE.WAT }] }
+t('a labelled EXAM grade below Working Above does NOT block Excellence (the exam must be finished, not graded)', () => {
+  const s = { id: 1, name: 'Di', results: [{ name: 'Grading: Achievement', itemName: 'KAT 1', displayValue: GRADE.WA }, { name: 'Performance', itemName: 'Semester Exam', displayValue: GRADE.WAT }] }
   const r = run([s], [task('KAT 1', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [4] })
-  assert.deepStrictEqual(r.rows, { Endeavour: ['Di'] })
+  assert.deepStrictEqual(r.rows, { Excellence: ['Di'] })
+})
+t('REGRESSION (Excellence never showed): KATs all Working Above but a "Working At" Overall Assessment -> Excellence', () => {
+  const s = { id: 1, name: 'Eve', results: [
+    { name: 'Grading: Achievement', itemName: 'KAT 1', displayValue: GRADE.WWA }, { name: 'Grading: Achievement', itemName: 'KAT 2', displayValue: GRADE.WA },
+    { name: 'Overall Assessment', displayValue: GRADE.WAT }, { name: 'Performance', itemName: 'Semester Exam', displayValue: '71' }] }
+  const r = run([s], [task('KAT 1', { 1: ok }), task('KAT 2', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [3.9] })
+  assert.deepStrictEqual(r.rows, { Excellence: ['Eve'] })
+})
+t('an Overall Assessment alone is used only when the report has no per-task grade lines', () => {
+  const lo = run([ent(1, 'Fin', GRADE.WAT)], [task('KAT 1', { 1: ok }), task('Exam', { 1: ok })], { 1: [4] })
+  assert.deepStrictEqual(lo.rows, { Endeavour: ['Fin'] })
+})
+t('Endeavour-only student: the panel says which KAT grade held them back', () => {
+  const s = { id: 1, name: 'Gil', results: [{ name: 'Grading: Achievement', itemName: 'KAT 2', displayValue: GRADE.WAT }] }
+  const r = run([s], [task('KAT 2', { 1: ok }), task('Exam', { 1: noExamSubmit })], { 1: [3.9] })
+  assert.deepStrictEqual(r.rows, { Endeavour: ['Gil'] })
+  assert.strictEqual(r.summary['endeavour-held-back-from-excellence-by-a-KAT-grade'], 1)
+})
+
+// ── Why a student did not qualify ──
+t('each failed check gives its own plain reason', () => {
+  const S = (id, name, extra = []) => ent(id, name, GRADE.WA, extra)
+  const students = [
+    S(1, 'Unsub'), S(2, 'NoResult'), S(3, 'NoExam'), S(4, 'Abs', [{ name: 'Semester Exam', itemName: 'Semester Exam', displayValue: 'Absent' }]),
+    S(5, 'NotAss', [{ name: 'KAT 2', displayValue: 'Not Assessed' }]), { id: 6, name: 'NoGrade', results: [] }, S(7, 'LowGpa'), S(8, 'NoGpa'), S(9, 'Missing')
+  ]
+  const tasks = [
+    task('KAT 1', { 1: [2, true], 2: [3, false], 3: ok, 4: ok, 5: ok, 6: ok, 7: ok, 8: ok }),
+    task('Semester Exam', { 1: ok, 2: ok, 3: [0, false], 4: ok, 5: ok, 6: ok, 7: ok, 8: ok })
+  ]
+  const r = run(students, tasks, { 7: [3.2], 8: [] })
+  const w = n => r.why.find(x => x.startsWith(n + ' — '))
+  assert(/not submitted: KAT 1/.test(w('Unsub')), w('Unsub'))
+  assert(/no grade entered: KAT 1/.test(w('NoResult')), w('NoResult'))
+  assert(/exam result not entered/.test(w('NoExam')), w('NoExam'))
+  assert(/absent for the exam/.test(w('Abs')), w('Abs'))
+  assert(/Not Assessed or Not Submitted/.test(w('NotAss')), w('NotAss'))
+  assert(/no Working-level grade/.test(w('NoGrade')), w('NoGrade'))
+  assert(/GPA below 3.75: GPA 3.20/.test(w('LowGpa')), w('LowGpa'))
+  assert(/no GPA in Compass/.test(w('NoGpa')), w('NoGpa'))
+  assert(/not found in this class's tasks/.test(w('Missing')), w('Missing'))
+})
+t('"No students currently qualify" is always followed by the reasons', () => {
+  const r = run([ent(1, 'Hux', GRADE.WA)], [task('KAT 1', { 1: [2, true] }), task('Exam', { 1: ok })], { 1: [4] })
+  assert(r.notes.includes('No students currently qualify')); assert(r.why.length === 1 && /not submitted/.test(r.why[0]))
+})
+t('Diagnostics lists the award outcome counts and contains no student names', () => {
+  const r = run([ent(1, 'Zebediah', GRADE.WA), ent(2, 'Quentin', GRADE.WA)], [task('KAT 1', { 1: ok, 2: [2, true] }), task('Exam', { 1: ok, 2: ok })], { 1: [3.9] })
+  const text = r.diag()
+  assert(/Awards check for this class/.test(text)); assert(/a task is not submitted: 1/.test(text))
+  assert(!/Zebediah|Quentin/.test(text), 'diagnostics must not contain names')
+  assert(/award role: overall \(fallback\)/.test(text), 'each report line shows how it is used for awards')
+})
+t('the panel tells "Working At" and "Working Above" apart (they used to both show WAEL)', () => {
+  const run1 = g => { const s = { id: 1, name: 'Ann', results: [{ name: 'Grading: Achievement', itemName: 'KAT 1', displayValue: g }] }
+    const dom = new JSDOM('<body></body>'); const $ = require('jquery')(dom.window); $.ajax = () => $.Deferred().resolve({ d: [{ score: 4 }] })
+    const body = $('<div>'); const f = new Function('$', 'excendBody', 'excendCounts', code + '; return processExcellenceEndeavour')($, body, $('<span>'))
+    f({ d: { entities: [s] } }, { d: { data: [task('KAT 1', { 1: ok }), task('Exam', { 1: ok })] } }, CYCLE); return body.find('.rc-excend-names span').text() }
+  assert(/WAEL$/.test(run1(GRADE.WA)) && /WATEL$/.test(run1(GRADE.WAT)) && /WWAEL$/.test(run1(GRADE.WWA)))
 })
 console.log(`\n${pass} passed`)
