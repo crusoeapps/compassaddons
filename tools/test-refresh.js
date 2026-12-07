@@ -7,7 +7,7 @@
 // Exits non-zero if any check fails.
 const fs = require('fs'), path = require('path'), assert = require('assert')
 const { JSDOM } = require('jsdom')
-const src = fs.readFileSync(path.join(__dirname, '..', 'reports-check.js'), 'utf8')
+const src = fs.readFileSync(process.env.RC_FILE || path.join(__dirname, '..', 'reports-check.js'), 'utf8') // RC_FILE: test a modified copy (mutation checks)
 
 function slice(from, to) {
   const a = src.indexOf(from), b = src.indexOf(to, a)
@@ -61,7 +61,7 @@ function makeClass(env, opts = {}) {
   const body = `
     var count = state.count, total = state.total
     var storedTaskData, storedReportData, storedEnrolments
-    var overallGpaCache = { stale: 1 }
+    var classGpaCache = { stale: 1 }, progressCyclesPromise = 'stale'
     var entityId = 1, activityId = 2, cycleId = 7
     function renderIssues() {
       renderCalls.n++
@@ -73,7 +73,7 @@ function makeClass(env, opts = {}) {
     ${statsCode.split('\n// ')[0]}
     ${enrolCode}
     ${classCode}
-    return { loadClass: loadClass, cache: function() { return overallGpaCache }, setCount: function(n) { count = n } }`
+    return { loadClass: loadClass, cache: function() { return classGpaCache }, progress: function() { return progressCyclesPromise }, setCount: function(n) { count = n } }`
   const stats = { complete: 0, warning: 0, error: 0, total: 0 }
   const api = new Function('$', 'env', 'state', 'renderCalls', 'doneCalls', 'renderOpts', 'window', 'actDiv', 'actHdr', 'dot', 'katsDiv', 'elemDiv', 'actBody', 'excendCounts', 'staffBody', 'pill', 'pf', 'stats', 'updateStats', 'selectCycle', body)(
     $, env, env.state, env.renderCalls = env.renderCalls && typeof env.renderCalls === 'object' ? env.renderCalls : { n: 0 }, env.doneObj = env.doneObj || { n: 0 },
@@ -126,7 +126,7 @@ t('Refresh refetches all three requests and clears the GPA cache', async () => {
   assert.deepStrictEqual(env.calls, { report: 1, tasks: 1, enrol: 1 })
   c.click(); await tick()
   assert.deepStrictEqual(env.calls, { report: 2, tasks: 2, enrol: 2 })
-  assert.deepStrictEqual(c.cache(), {}, 'GPA cache must be emptied')
+  assert.deepStrictEqual(c.cache(), {}, 'GPA cache must be emptied'); assert.strictEqual(c.progress(), null, 'Progress Report list must be fetched again')
   assert.strictEqual(env.renderCalls.n, 2)
 })
 t('Retry after a failure recovers: error hidden, dot and pill update', async () => {
@@ -162,16 +162,14 @@ t('switching back to a loaded semester: counters rebuilt from the class dots', (
   const out = new Function('$', 'selectCycle', 'updateStats', statsCode + '; var r; updateStats = function() { r = stats }; recomputeStats(); return r')($, { val: () => 7 }, () => {})
   assert.deepStrictEqual(out, { complete: 2, warning: 1, error: 1, total: 4 })
 })
-t('page Refresh drops the semester block, clears queue and GPA cache, then reloads', () => {
+t('page Refresh drops the semester block, clears queue and GPA caches, then reloads', () => {
   const env = setup(); const $ = env.$
-  const queue = [() => {}, () => {}]; let loaded = 0, cache = { a: 1 }
-  const waiting = [() => {}]
-  const r = new Function('$', 'queue', 'selectCycle', 'loadCycle', 'ctl', 'var overallGpaCache = ctl.cache, gpaWaiting = ctl.waiting\n' + refreshCode + '; refreshAll(); return overallGpaCache')(
-    $, queue, { val: () => 7 }, () => { loaded++ }, { cache, waiting })
-  assert.strictEqual(waiting.length, 0, 'queued GPA lookups for the discarded classes must be dropped')
+  const queue = [() => {}, () => {}]; let loaded = 0
+  const r = new Function('$', 'queue', 'selectCycle', 'loadCycle', 'var classGpaCache = { a: 1 }, progressCyclesPromise = "stale"\n' + refreshCode + '; refreshAll(); return { cache: classGpaCache, progress: progressCyclesPromise }')(
+    $, queue, { val: () => 7 }, () => { loaded++ })
   assert.strictEqual(queue.length, 0); assert.strictEqual(loaded, 1)
   assert.strictEqual($('#rc-cycle-7').length, 0)
-  assert.deepStrictEqual(r, {})
+  assert.deepStrictEqual(r.cache, {}); assert.strictEqual(r.progress, null)
 })
 t('re-clicking the bookmarklet while open refreshes instead of doing nothing', () => {
   assert(/if \(window\.single\)|\} else \{\s*\/\/ Already open[\s\S]*?window\.rcRefreshAll\(\)/.test(src))

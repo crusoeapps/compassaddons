@@ -1,4 +1,4 @@
-// Current version at 7 December 2026 (keep RC_VERSION below in step)
+// Current version at 7 December 2026 (class GPA) (keep RC_VERSION below in step)
 $(document).ready(function() {
 
   if (!window.single) {
@@ -138,6 +138,52 @@ $(document).ready(function() {
     return { cands: cands, how: how }
   }
 
+  // ── GPA = the class's Progress Report average ────────────────────────────
+  // The GPA for awards is the student's average in THIS class on the latest
+  // Progress Report of the semester: the "Avg." at the end of the class's row in
+  // Compass's Progress Reports grid (each Area of Assessment option has a value,
+  // e.g. Consistently 4 ... Rarely 1; Absent has none and is left out).
+  // Compass dates: report cycles give 'dd/mm/yyyy' text, progress cycles a date.
+  function parseCompassDate(v) {
+    if (v instanceof Date) return isNaN(v) ? null : v
+    var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(v == null ? '' : v).trim())
+    var d = m ? new Date(+m[3], +m[2] - 1, +m[1]) : new Date(v)
+    return v == null || v === '' || isNaN(d) ? null : d
+  }
+
+  // The latest progress cycle that starts inside the report cycle (on or after
+  // its start, before the next report cycle starts) and has already begun.
+  function pickProgressCycle(cycles, from, to, now) {
+    var best = null
+    $.each(cycles || [], function() {
+      var s = parseCompassDate(this.start)
+      if (!s || s > now) return
+      if (from && s < from) return
+      if (to && s >= to) return
+      if (!best || s > best.s) best = { s: s, id: this.id, name: this.name || ('Progress cycle ' + this.id) }
+    })
+    return best
+  }
+
+  // GetResultsByCycleAndActivity -> { userId: average } (the grid's Avg. column).
+  function progressAverages(results) {
+    var out = {}
+    var d = (results && results.d) || {}
+    var aoas = {}
+    $.each(d.aoas || [], function() { aoas[this.id] = this })
+    $.each(d.entities || [], function() {
+      var vals = []
+      $.each(this.results || [], function() {
+        var aoa = aoas[this.id], res = this.result
+        var opt = aoa && $.grep(aoa.options || [], function(o) { return o.id == res })[0]
+        var v = opt ? Number(opt.value) : NaN
+        if (isFinite(v) && v) vals.push(v)
+      })
+      if (vals.length) out[this.id] = vals.reduce(function(a, b) { return a + b }, 0) / vals.length
+    })
+    return out
+  }
+
   // ── Excellence & Endeavour: who passes, and if not, why ───────────────────
   // One small function per rule, shared by the awards panel and Diagnostics.
   //   assessAwardStudents  everything except GPA (submitted, results, exam, grades)
@@ -156,7 +202,7 @@ $(document).ready(function() {
     'not-assessed': 'Not Assessed or Not Submitted on the report',
     'no-grade': 'no Working-level grade on the report',
     'gpa-low': 'GPA below ' + AWARD_GPA_MIN,
-    'no-gpa': 'no GPA in Compass'
+    'no-gpa': 'no Progress Report GPA for this class'
   }
 
   function isNumericText(v) { return /^-?\d+(\.\d+)?$/.test(String(v == null ? '' : v).trim()) }
@@ -251,7 +297,7 @@ $(document).ready(function() {
   // per-student grades: only task titles, the names of the report lines, how
   // many students have each, and the kinds of value seen. Free text (comments)
   // is never copied.
-  function diagnosticsText(reportData, taskData, cycleId, finalCounts) {
+  function diagnosticsText(reportData, taskData, cycleId, finalCounts, gpaSource) {
     var idx = buildTaskIndex(taskData, cycleId)
     var out = ['Reports Check diagnostics (no student names, ids or grades)', '', 'Tasks in this cycle: ' + idx.tasks.length]
     $.each(idx.tasks, function() {
@@ -284,7 +330,8 @@ $(document).ready(function() {
     var counts = finalCounts
     var pending = !counts
     if (!counts) { var a = assessAwardStudents(reportData, taskData, cycleId); counts = awardCounts(a.students); if (!a.hasTasks) counts['no tasks linked to this semester'] = 1; if (!a.hasExam) counts['no exam task found'] = 1 }
-    out.push('', 'Awards check for this class (counts of students, no names)' + (pending ? ' - before GPA:' : ':'))
+    out.push('', 'GPA source: ' + (gpaSource || 'not looked up yet'))
+    out.push('Awards check for this class (counts of students, no names)' + (pending ? ' - before GPA:' : ':'))
     $.each(counts, function(k, n) { out.push('  - ' + (AWARD_REASON_TEXT[k] || k) + ': ' + n) })
     return out.join('\n')
   }
@@ -612,6 +659,7 @@ $(document).ready(function() {
     #dash .rc-excend-why { margin-top: 8px; font-size: 12px; color: #6b7280; }
     #dash .rc-excend-why summary { cursor: pointer; font-weight: 500; }
     #dash .rc-excend-why-sum { margin: 4px 0; }
+    #dash .rc-excend-source { margin-top: 8px; font-size: 11px; color: #6b7280; }
     #dash .rc-excend-why-row { padding: 1px 0; }
 
     #dash .rc-load-all {
@@ -647,33 +695,65 @@ $(document).ready(function() {
     }
   }
 
-  // ── Overall GPA ───────────────────────────────────────────────────────────
-  // Overall GPA, cached per student across ALL classes so a student in
-  // several classes is only fetched once. Cleared on every refresh. Resolves to the latest cycle score, or null.
-  var overallGpaCache = {}
-  // At most GPA_MAX lookups run at once, so a big class doesn't fire dozens of
-  // requests at Compass in one go.
-  var GPA_MAX = 6, gpaRunning = 0, gpaWaiting = []
-  function gpaPump() {
-    while (gpaRunning < GPA_MAX && gpaWaiting.length) { gpaRunning++; gpaWaiting.shift()() }
+  // ── Class GPA (Progress Report) ───────────────────────────────────────────
+  // One request per class (not per student), cached until Refresh. Resolves
+  // (never fails) to { avg: {userId: average} | null, cycleName, problem }.
+  var progressCyclesPromise = null
+  var classGpaCache = {}
+
+  function getProgressCycles() {
+    if (!progressCyclesPromise) {
+      var one = function(url) {
+        var d = $.Deferred()
+        $.ajax(url, { data: JSON.stringify({ page: 1, start: 0, limit: 25 }), contentType: 'application/json', type: 'POST' })
+          .done(function(r) { d.resolve((r && r.d) || []) }).fail(function() { d.resolve(null) })
+        return d.promise()
+      }
+      var all = $.Deferred()
+      $.when(one('/Services/Gpa.svc/GetPublishedCycles'), one('/Services/Gpa.svc/GetOpenCycles')).done(function(a, b) {
+        if (a === null && b === null) { all.resolve(null); return }
+        var seen = {}, list = []
+        $.each((a || []).concat(b || []), function() { if (!seen[this.id]) { seen[this.id] = true; list.push(this) } })
+        all.resolve(list)
+      })
+      progressCyclesPromise = all.promise()
+    }
+    return progressCyclesPromise
   }
-  function getOverallGPA(userId) {
-    if (!overallGpaCache[userId]) {
+
+  // Start of the report cycle and of the next one, from the cycle dropdown.
+  function reportCycleBounds(reportCycleId) {
+    var from = null, starts = []
+    selectCycle.children().each(function() {
+      var d = parseCompassDate($(this).attr('data-start'))
+      if (!d) return
+      starts.push(d)
+      if (String($(this).val()) === String(reportCycleId)) from = d
+    })
+    var to = null
+    if (from) $.each(starts, function() { if (this > from && (!to || this < to)) to = this })
+    return { from: from, to: to }
+  }
+
+  function getClassGPAs(activityId, reportCycleId) {
+    var key = activityId + '|' + reportCycleId
+    if (!classGpaCache[key]) {
       var d = $.Deferred()
-      gpaWaiting.push(function() {
-        $.ajax("/Services/Gpa.svc/GetOverallGraphData", {
-          data: JSON.stringify({ userId: userId }),
+      getProgressCycles().done(function(cycles) {
+        if (cycles === null) { d.resolve({ avg: null, cycleName: '', problem: 'the Progress Report list could not be loaded from Compass' }); return }
+        var b = reportCycleBounds(reportCycleId)
+        var pc = pickProgressCycle(cycles, b.from, b.to, new Date())
+        if (!pc) { d.resolve({ avg: null, cycleName: '', problem: 'no Progress Report has started in this semester' }); return }
+        $.ajax('/Services/Gpa.svc/GetResultsByCycleAndActivity', {
+          data: JSON.stringify({ cycleId: pc.id, entityId: activityId, editing: false }),
           contentType: 'application/json', type: 'POST'
         }).done(function(r) {
-          var list = r && r.d
-          var last = list && list.length ? list[list.length - 1].score : null
-          d.resolve(typeof last === 'number' ? last : null)
-        }).fail(function() { d.resolve(null) }).always(function() { gpaRunning--; gpaPump() })
+          d.resolve({ avg: progressAverages(r), cycleName: pc.name, problem: '' })
+        }).fail(function() { d.resolve({ avg: null, cycleName: pc.name, problem: 'the results for "' + pc.name + '" could not be loaded from Compass' }) })
       })
-      overallGpaCache[userId] = d.promise()
-      gpaPump()
+      classGpaCache[key] = d.promise()
     }
-    return overallGpaCache[userId]
+    return classGpaCache[key]
   }
 
   // Rebuild the stat counters from the class dots of the semester on screen,
@@ -710,7 +790,7 @@ $(document).ready(function() {
   // ── Top bar ───────────────────────────────────────────────────────────────
   // Shown in the top bar. GitHub Pages and the browser can serve an older copy
   // for up to ~15 minutes after an update; this shows which one is running.
-  var RC_VERSION = '7 December 2026'
+  var RC_VERSION = '7 December 2026 (class GPA)'
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
   $('<span>').addClass('rc-version').text('version ' + RC_VERSION).appendTo(topbar)
@@ -723,8 +803,8 @@ $(document).ready(function() {
   // Refetch everything for the semester on screen: classes, tasks, reports, GPAs.
   function refreshAll() {
     if (!selectCycle.val()) { loadStartup(); return } // nothing loaded yet: start again
-    overallGpaCache = {}
-    gpaWaiting.length = 0 // lookups for the classes we are about to discard
+    classGpaCache = {}
+    progressCyclesPromise = null
     queue.length = 0 // drop any classes still waiting from the previous load
     $('#rc-cycle-' + selectCycle.val()).remove()
     loadCycle()
@@ -1045,12 +1125,14 @@ $(document).ready(function() {
 
       var storedTaskData, storedReportData, storedEnrolments
       var awardSummary = null // outcome counts from the last awards check (for Diagnostics)
+      var awardGpaSource = ''  // which Progress Report the GPA came from (for Diagnostics)
 
       function renderIssues() {
         ltGroup.reset()
         semGroup.reset()
         excendBody.empty()
         awardSummary = null
+        awardGpaSource = ''
         dot.removeClass('dot-red dot-amber').addClass('dot-blue')
         katsDiv.empty(); elemDiv.empty()
 
@@ -1071,9 +1153,9 @@ $(document).ready(function() {
       //   exam finished (a result entered: exams usually have no online
       //   submission; not Absent / Not Assessed / Not Submitted); no Not
       //   Assessed / Not Submitted anywhere on the report; at least one grade
-      //   on the report; and overall GPA 3.75 or higher. The GPA is the SAME
-      //   number the Advisory Rubric Calculator uses (latest score from
-      //   Gpa.svc/GetOverallGraphData, see getOverallGPA).
+      //   on the report; and GPA 3.75 or higher. The GPA is the student's average
+      //   in this class on the latest Progress Report of the semester (the "Avg."
+      //   in Compass's Progress Reports grid; see getClassGPAs).
       // EXCELLENCE: Endeavour plus every KAT grade Working Above or Working
       //   Well Above. The exam's grade and the Overall Assessment line are not
       //   judged (Overall Assessment only if the report has no per-task grades).
@@ -1089,16 +1171,15 @@ $(document).ready(function() {
         var assessed = assessAwardStudents(results, taskData, cycleId)
         var candidates = assessed.students.filter(function(s) { return !s.code })
         var tok = loadToken
-        // Only students who pass everything else need a GPA lookup.
-        $.when.apply($, candidates.map(function(c) { return getOverallGPA(c.id) })).always(function() {
+        // One request for the whole class; only students who pass everything else use it.
+        getClassGPAs(activityId, cycleId).done(function(g) {
           if (tok !== loadToken) return // a newer load has replaced this one
-          var gpas = candidates.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
           var excellenceNames = []
           var endeavourNames  = []
 
-          candidates.forEach(function(c, i) {
-            var gpa = gpas[i]
-            if (typeof gpa !== 'number') { c.code = c.final = 'no-gpa'; return }
+          candidates.forEach(function(c) {
+            var gpa = g.avg ? g.avg[c.id] : undefined
+            if (typeof gpa !== 'number') { c.code = c.final = 'no-gpa'; c.why = g.problem || ('not on "' + g.cycleName + '"'); return }
             if (gpa < AWARD_GPA_MIN) { c.code = c.final = 'gpa-low'; c.why = 'GPA ' + gpa.toFixed(2); return }
             var rec = { name: c.name, gpa: gpa, grades: c.grades, note: c.excellence ? '' : c.weak }
             c.final = c.excellence ? 'excellence' : 'endeavour'
@@ -1106,6 +1187,7 @@ $(document).ready(function() {
             else endeavourNames.push(rec)
           })
           awardSummary = awardCounts(assessed.students)
+          awardGpaSource = g.cycleName ? 'class average from "' + g.cycleName + '"' : g.problem
 
           excendCounts.text(`${excellenceNames.length} Excellence, ${endeavourNames.length} Endeavour`)
 
@@ -1134,6 +1216,7 @@ $(document).ready(function() {
           if (!excellenceNames.length && !endeavourNames.length) {
             $('<div>').addClass('rc-summary-empty').text('No students currently qualify').appendTo(excendBody)
           }
+          $('<div>').addClass('rc-excend-source').text(g.cycleName ? `GPA = this class's average on "${g.cycleName}"` : `GPA unavailable: ${g.problem}`).appendTo(excendBody)
           if (!assessed.hasTasks) {
             $('<div>').addClass('rc-summary-empty').text('No tasks in this class are linked to this semester, so nobody can be checked').appendTo(excendBody)
           } else if (!assessed.hasExam) {
@@ -1350,7 +1433,8 @@ $(document).ready(function() {
       var loadToken = 0   // a newer load makes any older, slower one ignore its result
 
       function reload() {
-        overallGpaCache = {}
+        classGpaCache = {}
+        progressCyclesPromise = null
         queueTask(loadClass)
       }
       asButton($('<span>').addClass('rc-refresh-btn').text('↻').attr('title', 'Refresh this class'), 'Refresh this class').click(function(e) {
@@ -1365,7 +1449,7 @@ $(document).ready(function() {
         e.stopPropagation()
         if (diagBox.css('display') !== 'none') { diagBox.hide(); return }
         var text
-        try { text = diagnosticsText(storedReportData, storedTaskData, cycleId, awardSummary) } catch (err) { text = 'Could not build diagnostics: ' + (err && err.message ? err.message : err) }
+        try { text = diagnosticsText(storedReportData, storedTaskData, cycleId, awardSummary, awardGpaSource) } catch (err) { text = 'Could not build diagnostics: ' + (err && err.message ? err.message : err) }
         diagBox.empty()
         $('<div>').addClass('rc-diag-note').text('No student names, ids or grades are included. Copy this and send it to your data leader.').appendTo(diagBox)
         var ta = $('<textarea>').attr({ readonly: 'readonly', rows: 12, 'aria-label': 'Diagnostics text' }).val(text).appendTo(diagBox)

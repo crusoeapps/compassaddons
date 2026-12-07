@@ -28,6 +28,11 @@ const lt = (name, per) => ({ name, taskTitleOnReport: name, includeInSemesterRep
   students: Object.entries(per).map(([userId, st]) => ({ userId: +userId, userName: 'S' + userId, submissionStatus: st, results: [{}] })) })
 const line = (name, itemName, displayValue) => ({ name, itemName, displayValue, value: displayValue })
 
+// Class Progress Report results: one Area of Assessment whose option value is each student's average.
+function classGpa(...avgs) {
+  return { d: { aoas: [{ id: 1, options: avgs.map((v, i) => ({ id: i + 1, value: v })) }], entities: avgs.map((v, i) => ({ id: i + 1, results: [{ id: 1, result: i + 1 }] })) } }
+}
+
 // Default fake Compass: one class, three fictional students.
 function world(over = {}) {
   return Object.assign({
@@ -39,7 +44,8 @@ function world(over = {}) {
     ] } }),
     tasks: ok({ d: { data: [lt(KAT1, { 1: 3, 2: 3 }), lt(EXAM, { 1: 1, 2: 1 })] } }),
     enrol: ok({ d: [{ uid: 1 }, { uid: 2 }] }),
-    gpa: ok({ d: [{ score: 3.9 }] }),
+    pcycles: ok({ d: [{ id: 12, name: 'Progress Report - Term Four 2026', start: '2026-10-05' }] }), ocycles: ok({ d: [] }),
+    gpa: ok(classGpa(3.9, 3.9)),
     user: ok({ d: { userEmail: null, userDisplayName: 'Teacher T' } }),
     admin: false,
   }, over)
@@ -57,17 +63,17 @@ async function boot(w) {
   const route = {
     '/Services/Reports.svc/GetCycles': 'cycles', '/Services/Reports.svc/GetOpenCycleActivitiesByUserId': 'activities',
     '/Services/Reports.svc/GetReportReviewerBlob': 'report', '/Services/LearningTasks.svc/GetAllLearningTasksByActivityId': 'tasks',
-    '/Services/Activity.svc/GetEnrolmentsByActivityId': 'enrol', '/Services/Gpa.svc/GetOverallGraphData': 'gpa',
+    '/Services/Activity.svc/GetEnrolmentsByActivityId': 'enrol', '/Services/Gpa.svc/GetPublishedCycles': 'pcycles', '/Services/Gpa.svc/GetOpenCycles': 'ocycles',
+    '/Services/Gpa.svc/GetResultsByCycleAndActivity': 'gpa',
     '/Services/User.svc/GetUserDetailsBlobByUserId': 'user' }
-  const gpa = { inflight: 0, max: 0, calls: 0 }
+  const gpa = { calls: 0 }
   $.ajax = (url) => {
     log.push(url)
-    if (/GetOverallGraphData/.test(url)) { gpa.inflight++; gpa.calls++; gpa.max = Math.max(gpa.max, gpa.inflight) }
+    if (/GetResultsByCycleAndActivity/.test(url)) gpa.calls++
     const d = $.Deferred(), key = route[url]
     if (!key) { d.reject({ status: 404 }); return d }
     const r = w[key]
     setTimeout(() => {
-      if (/GetOverallGraphData/.test(url)) gpa.inflight--
       // An error thrown by the script inside a callback is recorded (as a browser would log it), not allowed to crash the test run.
       try { r && r.ok !== undefined ? d.resolve(r.ok, 'success', {}) : d.reject({ status: r ? r.fail : 500 }) } catch (e) { errors.push(['uncaught', e]) }
     }, 0)
@@ -118,9 +124,11 @@ t('startup: no cycles at all -> says so', async () => {
   const { $ } = await boot(world({ cycles: ok({ d: [] }) }))
   assert(/no report cycles/.test($('#rc-startup-error').text()))
 })
-t('the removed Progress Report cycle calls are no longer made', async () => {
+t('the old per-student GPA calls are gone: GPA comes from the class Progress Report', async () => {
   const { log } = await boot(world())
-  assert(!log.some(u => /GetPublishedCycles|GetOpenCycles|GetResultsByCycleAndActivity/.test(u)), log.join())
+  for (let i = 0; i < 150 && !log.some(u => /GetResultsByCycleAndActivity/.test(u)); i++) await tick(20) // GPA is asked for after the class has loaded
+  assert(!log.some(u => /GetOverallGraphData/.test(u)), log.join())
+  assert(log.some(u => /GetPublishedCycles/.test(u)) && log.some(u => /GetResultsByCycleAndActivity/.test(u)))
 })
 t('class list request fails -> staff pill says Failed, with Retry', async () => {
   const w = world({ activities: fail(503) })
@@ -236,14 +244,14 @@ t('the running version is shown, and matches the version comment at the top of t
   const m = /^version (.+)$/.exec(shown); assert(m, shown)
   assert(src.split('\n')[0].includes(m[1]), 'header comment: ' + src.split('\n')[0] + ' vs ' + m[1])
 })
-t('GPA lookups: never more than 6 at once, none repeated, all answered', async () => {
-  const many = []; const tasks = [], lines = []
+t('GPA: ONE request for a class of 30, not 30', async () => {
+  const many = []
   for (let i = 1; i <= 30; i++) { many.push({ id: i, name: 'S' + i, results: [line('Grading: Achievement', KAT1, 'Working Above Expected Level')] }) }
   const per = {}; for (let i = 1; i <= 30; i++) per[i] = 3
-  const w = world({ report: ok({ d: { entities: many } }), tasks: ok({ d: { data: [lt(KAT1, per), lt(EXAM, per)] } }) })
+  const w = world({ report: ok({ d: { entities: many } }), tasks: ok({ d: { data: [lt(KAT1, per), lt(EXAM, per)] } }), gpa: ok(classGpa(...Array(30).fill(3.9))) })
   const { $, gpa } = await boot(w)
-  for (let i = 0; i < 150 && !/Excellence/.test($('.rc-excend-counts').text()); i++) await tick(20) // lookups finish after the class does
-  assert.strictEqual(gpa.calls, 30); assert(gpa.max <= 6 && gpa.max >= 1, 'max in flight ' + gpa.max)
+  for (let i = 0; i < 150 && !/Excellence/.test($('.rc-excend-counts').text()); i++) await tick(20)
+  assert.strictEqual(gpa.calls, 1)
   assert(/30 Excellence/.test($('.rc-excend-counts').text()), $('.rc-excend-counts').text())
 })
 t('awards panel (whole page): Excellence for the student who qualifies, a plain reason for the one who does not, and Diagnostics counts', async () => {
