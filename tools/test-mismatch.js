@@ -38,7 +38,9 @@ const line = (itemName, displayValue, name = 'Grading: Achievement') => ({ name,
 const student = (id, lines) => ({ id, name: 'S' + id, results: lines })
 
 const KAT1 = 'Key Assessment Task 1: Networks', KAT2 = 'Key Assessment Task 2: Pythagoras', KAT3 = 'Key Assessment Task 3: Linear Relations', EXAM = 'Semester 2 Exam'
-const mismatches = f => f.filter(x => x.key.includes("marked submitted") || x.key.includes('false alarm'))
+const mismatches = f => f.filter(x => x.key.includes("marked submitted"))   // exact and counted messages both say this
+const counted = x => x.key.includes("more 'Not Submitted' lines")           // the 'can't tell which task' wording
+
 const notAssessed = f => f.filter(x => x.key.includes("'Not Assessed'"))
 
 let pass = 0
@@ -85,23 +87,22 @@ t('task title matching ignores case and extra spaces', () => {
   const f = run([task(KAT3, { 7: SUB })], [student(7, [line('  key   assessment TASK 3: linear relations ', 'Not Submitted')])])
   assert.strictEqual(mismatches(f).length, 1); assert(!mismatches(f)[0].key.includes('false alarm'))
 })
-t('repeated task name: approximate message, flagged only if one of those tasks was submitted', () => {
+t('repeated task name: not flagged while one of the copies is unsubmitted; flagged once every copy is submitted', () => {
   const tasks = [task(KAT1, { 8: SUB, 9: NONE }), task(KAT1, { 8: NONE, 9: NONE }), task(KAT2, { 9: SUB })]
-  const f = run(tasks, [student(8, [line(KAT1, 'Not Submitted')]), student(9, [line(KAT1, 'Not Submitted')])])
-  const m = mismatches(f)
-  assert.deepStrictEqual(m.map(x => x.name), ['S8'])
-  assert(m[0].key.includes('false alarm'), m[0].key)   // S9 submitted KAT2 only: not flagged
+  assert.deepStrictEqual(mismatches(run(tasks, [student(8, [line(KAT1, 'Not Submitted')]), student(9, [line(KAT1, 'Not Submitted')])])), [])
+  const m = mismatches(run([task(KAT1, { 15: SUB }), task(KAT1, { 15: SUB })], [student(15, [line(KAT1, 'Not Submitted')])]))
+  assert.strictEqual(m.length, 1); assert(counted(m[0]), m[0].key)
 })
-t('no matching task: falls back to "submitted any task", with the approximate message', () => {
+t('no matching task: flagged only when the report has more Not Submitted lines than unsubmitted tasks', () => {
   const tasks = [task(KAT1, { 10: SUB, 11: NONE })]
   const f = run(tasks, [student(10, [line('Some other item', 'Not Submitted')]), student(11, [line('Some other item', 'Not Submitted')])])
   const m = mismatches(f)
-  assert.deepStrictEqual(m.map(x => x.name), ['S10'])
-  assert(m[0].key.includes('false alarm'))
+  assert.deepStrictEqual(m.map(x => x.name), ['S10'])   // S11 really has an unsubmitted task, so the line is explained
+  assert(counted(m[0]), m[0].key)
 })
-t('line with no itemName also uses the approximate fallback', () => {
+t('line with no itemName is counted the same way', () => {
   const f = run([task(KAT1, { 12: SUB })], [student(12, [{ name: 'Grading: Achievement', displayValue: 'Not Submitted', value: 'x' }])])
-  assert.strictEqual(mismatches(f).length, 1); assert(mismatches(f)[0].key.includes('false alarm'))
+  assert.strictEqual(mismatches(f).length, 1); assert(counted(mismatches(f)[0]))
 })
 t("tasks from another semester cycle are ignored", () => {
   const other = task(KAT1, { 13: SUB }); other.semesterReportCycles[0].reportCycleId = 99
@@ -133,20 +134,42 @@ t('exam line with no itemName at all, field "Performance": uses the exam task, n
   const f = run(tasks, [student(22, [{ name: 'Performance', displayValue: 'Not Submitted', value: 'x' }])])
   assert.deepStrictEqual(mismatches(f), [])
 })
-t('several exam tasks: false-alarm wording, flagged only if one of the exams was submitted', () => {
-  const tasks = [task('Exam A', { 23: SUB, 24: NONE }), task('Exam B', { 23: NONE, 24: NONE }), task(KAT1, { 24: SUB })]
-  const f = run(tasks, [student(23, [line('Semester Exam', 'Not Submitted', 'Performance')]), student(24, [line('Semester Exam', 'Not Submitted', 'Performance')])])
+t('several exam tasks: the exam line is explained by an unsubmitted exam; flagged only when every exam is submitted', () => {
+  const tasks = [task('Exam A', { 23: SUB, 24: NONE, 27: SUB }), task('Exam B', { 23: NONE, 24: NONE, 27: SUB }), task(KAT1, { 24: SUB })]
+  const f = run(tasks, [student(23, [line('Semester Exam', 'Not Submitted', 'Performance')]), student(24, [line('Semester Exam', 'Not Submitted', 'Performance')]), student(27, [line('Semester Exam', 'Not Submitted', 'Performance')])])
   const m = mismatches(f)
-  assert.deepStrictEqual(m.map(x => x.name), ['S23']); assert(m[0].key.includes('false alarm'))
+  assert.deepStrictEqual(m.map(x => x.name), ['S27']); assert(counted(m[0]))
 })
-t('no exam task in the class: an exam-looking line falls back to the old rule', () => {
+t('no exam task in the class: an exam-looking line is counted against the other tasks', () => {
   const f = run([task(KAT1, { 25: SUB })], [student(25, [line('Semester Exam', 'Not Submitted', 'Performance')])])
-  assert.strictEqual(mismatches(f).length, 1); assert(mismatches(f)[0].key.includes('false alarm'))
+  assert.strictEqual(mismatches(f).length, 1); assert(counted(mismatches(f)[0]))
 })
-t('a KAT line that does not match any title is NOT compared with the exam', () => {
+t('a KAT line that does not match any title is explained by the unsubmitted KAT, not by the exam being submitted', () => {
   const tasks = [task(KAT1, { 26: NONE }), task(EXAM_TASK, { 26: SUB })]
   const f = run(tasks, [student(26, [line('Unknown item', 'Not Submitted')])])
-  // grading line, not exam-like: old fallback (student submitted the exam) -> false-alarm wording
-  assert.strictEqual(mismatches(f).length, 1); assert(mismatches(f)[0].key.includes('false alarm'))
+  assert.deepStrictEqual(mismatches(f), [])
+})
+
+// ── The reported case (8HLTB): a flag on a student who simply missed a task ──
+t('REPORTED CASE: missed one task, handed in another, report line name matches no task -> NO warning', () => {
+  const tasks = [task(KAT1, { 30: SUB }), task(KAT2, { 30: NONE })]
+  const f = run(tasks, [student(30, [line('Health Task A (differently named on the report)', 'Not Submitted')])])
+  assert.deepStrictEqual(mismatches(f), [])
+})
+t('two unmatched Not Submitted lines but only one unsubmitted task -> flagged (once per field)', () => {
+  const tasks = [task(KAT1, { 31: SUB }), task(KAT2, { 31: NONE }), task(KAT3, { 31: SUB })]
+  const f = run(tasks, [student(31, [line('Item X', 'Not Submitted'), line('Item Y', 'Not Submitted')])])
+  assert.strictEqual(mismatches(f).length, 1); assert(counted(mismatches(f)[0]))
+})
+t('an exact line uses up its own unsubmitted task, so an extra unmatched line is flagged', () => {
+  const tasks = [task(KAT1, { 32: NONE }), task(KAT2, { 32: SUB })]
+  const f = run(tasks, [student(32, [line(KAT1, 'Not Submitted'), line('Item Z', 'Not Submitted')])])
+  assert.strictEqual(mismatches(f).length, 1); assert(counted(mismatches(f)[0]))
+})
+t('the counted warning reads in plain words and says what to do', () => {
+  const f = run([task(KAT1, { 33: SUB })], [student(33, [line('Item Q', 'Not Submitted')])])
+  const k = mismatches(f)[0].key
+  assert(/Grading: Achievement: the report shows more 'Not Submitted' lines than this student has unsubmitted tasks/.test(k), k)
+  assert(k.includes('Check the Grid View') && k.includes('press Refresh') && k.includes('regenerating in Compass'), k)
 })
 console.log(`\n${pass} passed`)

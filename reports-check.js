@@ -1,4 +1,4 @@
-// Current version at 4 December 2026 (awards fix) (keep RC_VERSION below in step)
+// Current version at 7 December 2026 (keep RC_VERSION below in step)
 $(document).ready(function() {
 
   if (!window.single) {
@@ -90,8 +90,9 @@ $(document).ready(function() {
     var idx = { byTitle: {}, exams: [], submittedAny: {}, tasks: [] }
     $.each(tasksForCycle(taskData, cycleId), function() {
       var label = this.taskTitleOnReport || this.name || ''
-      var entry = { label: label, name: this.name || '', exam: isExamTask(this), submitted: {} }
+      var entry = { label: label, name: this.name || '', exam: isExamTask(this), submitted: {}, listed: {} }
       $.each(this.students || [], function() {
+        entry.listed[this.userId] = true
         if (this.submissionStatus === 3 || this.submissionStatus === 4) {
           entry.submitted[this.userId] = true
           idx.submittedAny[this.userId] = true
@@ -104,6 +105,20 @@ $(document).ready(function() {
       idx.tasks.push(entry)
     })
     return idx
+  }
+
+  // How many of this cycle's tasks the student is on but has NOT submitted:
+  // { tasks: non-exam tasks, exams: exam tasks, listed: tasks they are on }.
+  // Used to count 'Not Submitted' report lines against real unsubmitted tasks.
+  function unsubmittedFor(idx, studentId) {
+    var r = { tasks: 0, exams: 0, listed: 0 }
+    $.each(idx.tasks, function() {
+      if (!this.listed[studentId]) return
+      r.listed++
+      if (this.submitted[studentId]) return
+      if (this.exam) r.exams++; else r.tasks++
+    })
+    return r
   }
 
   // Which task(s) does this report line belong to?
@@ -695,7 +710,7 @@ $(document).ready(function() {
   // ── Top bar ───────────────────────────────────────────────────────────────
   // Shown in the top bar. GitHub Pages and the browser can serve an older copy
   // for up to ~15 minutes after an update; this shows which one is running.
-  var RC_VERSION = '4 December 2026 (awards fix)'
+  var RC_VERSION = '7 December 2026'
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
   $('<span>').addClass('rc-version').text('version ' + RC_VERSION).appendTo(topbar)
@@ -1236,6 +1251,7 @@ $(document).ready(function() {
       }
 
       function processReportIssues(results, taskData) {
+        var NEXT_STEP = 'fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass'
         var elemPill = elemDiv.find('.rc-elem-pill')
         if (!elemPill.length) {
           elemPill = $('<div>').addClass('rc-elem-pill complete').text('Complete').appendTo(elemDiv)
@@ -1248,6 +1264,9 @@ $(document).ready(function() {
         $.each(results.d.entities, function() {
           var studentName = this.name
           var studentId   = this.id // numeric id — same space as Learning Task userId (per Andrew's loadGPA)
+          var open = unsubmittedFor(taskIndex, studentId) // real unsubmitted tasks
+          var unmatched = [] // 'Not Submitted' lines we couldn't tie to one task
+          var explained = 0  // unsubmitted tasks already accounted for by an exact line
 
           $.each(this.results, function() {
             var fieldName    = this.name || ''
@@ -1285,28 +1304,42 @@ $(document).ready(function() {
             // ── Marked submitted on a task but report shows Not Submitted ──
             // (Compass Learning Task issues — this is a task/report mismatch)
             if (displayValue === 'Not Submitted') {
-              var cands = matchReportLine(taskIndex, itemName, fieldName).cands
-              var next = 'fix the task in Compass, then press Refresh. If it still shows, the report may need regenerating in Compass'
-              var k3 = null
+              var match = matchReportLine(taskIndex, itemName, fieldName)
+              var cands = match.cands
               if (cands.length === 1) {
                 // Exact: this task is submitted but this report line says Not Submitted.
                 if (cands[0].submitted[studentId]) {
                   var shortTask = cands[0].label.length > 40 ? cands[0].label.slice(0, 38) + '…' : cands[0].label
-                  k3 = `${shortTask} — ${fieldName}: marked submitted but report shows 'Not Submitted' — ${next}`
+                  ltGroup.add(`${shortTask} — ${fieldName}: marked submitted but report shows 'Not Submitted' — ${NEXT_STEP}`, studentName, 'warning')
+                  markSeverity('warning')
+                } else if (!cands[0].exam) {
+                  explained++ // a real unsubmitted task accounts for this line
                 }
               } else {
-                // Approximate: no unique task match, so use the student's other tasks.
-                var someSubmitted = cands.length ? cands.some(function(c) { return c.submitted[studentId] }) : taskIndex.submittedAny[studentId]
-                if (someSubmitted) {
-                  k3 = `${fieldName}: may be a false alarm — we couldn't tell which task this line is for. The student has submitted another task but this line says 'Not Submitted'. Check the Grid View for the right task, ${next.charAt(0).toLowerCase() + next.slice(1)}`
-                }
-              }
-              if (k3) {
-                ltGroup.add(k3, studentName, 'warning')
-                markSeverity('warning')
+                // Can't tell which task: settled by counting after this student's lines.
+                unmatched.push({ fieldName: fieldName, examLike: match.how === 'several exams' })
               }
             }
           })
+
+          // Lines we couldn't match to one task. A 'Not Submitted' line is only
+          // suspicious if the report has MORE of them than the student has
+          // unsubmitted tasks: each real unsubmitted task can explain one line.
+          // (A student who simply missed one task and handed in others is fine.)
+          if (unmatched.length && open.listed > 0) {
+            var examLines = unmatched.filter(function(u) { return u.examLike })
+            var otherLines = unmatched.filter(function(u) { return !u.examLike })
+            var over = []
+            if (otherLines.length > Math.max(0, open.tasks - explained)) over = over.concat(otherLines)
+            if (examLines.length > open.exams) over = over.concat(examLines)
+            var seen = {}
+            $.each(over, function() {
+              if (seen[this.fieldName]) return
+              seen[this.fieldName] = true
+              ltGroup.add(`${this.fieldName}: the report shows more 'Not Submitted' lines than this student has unsubmitted tasks, so a task may be marked submitted by mistake. Check the Grid View for which task, ${NEXT_STEP}`, studentName, 'warning')
+              markSeverity('warning')
+            })
+          }
         })
       }
 
