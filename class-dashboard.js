@@ -1,6 +1,11 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
-// Updated: 4 December 2026 (GPA score 4 now starts at exactly 3.75)
+// Updated: 7 December 2026 (GPA is now the overall Progress Report average)
+// 7 Dec 2026: GPA = the student's average across ALL their classes on the latest
+//          Progress Report (the grid's 'Performance Avg.'), not the last point of
+//          the overall GPA graph, which can be an older cycle and show a number
+//          that is nowhere in Compass. The cell shows how many classes counted.
+// 4 Dec 2026: GPA score 4 now starts at exactly 3.75
 // Changes: Total /20 now fills in (it never got its 'total' class); a failed
 //          Compass lookup now says so in its cell instead of staying blank;
 //          KATs no longer counts pending tasks, and Total flags them;
@@ -275,7 +280,7 @@ $('<div>').addClass('button-print').text('🖨 Print to PDF')
 var headers = {
   'Name':            '',
   'KATs':            'Key Assessment Tasks score (1–4). 1=<50% submitted, 2=≥50% submitted, 3=all submitted, 4=all submitted by due date. Pending tasks (not submitted, not yet overdue) are not counted. Exams (any task with exam/examination in its name) always count as on time, whatever their submission status, and are excluded for Year 10 students. Year 10 English Key Assessment Task 4 is not counted.',
-  'GPA':             'Grade Point Average (1–4). 1=2.5 or lower, 2=above 2.5, 3=above 3.5, 4=3.75 or higher. Shows growth from previous report.',
+  'GPA':             'Grade Point Average (1–4): the average of each class average on the latest Progress Report (the grid Performance Avg.). 1=2.5 or lower, 2=above 2.5, 3=above 3.5, 4=3.75 or higher.',
   'Attendance':      'Overall attendance across all classes. 1=≤90%, 2=>90%, 3=>95%, 4=>98%.',
   'Behaviour':       "Behaviour & conduct (1–4) across ALL classes. Based on: Detention, Suspension, Attitude/Behaviour, Out of Class, REAL Behaviour Not Shown, Non Negotiable Behaviour, and REAL Commendation. Marked 'this class only' when Compass won't return the student's whole Chronicle.",
   'Extra Curricular':'Events this year in the counted groups: Excursion, Incursion, Camp, Sport, Performance/arts, Leadership/student voice (1=none, 2=one, 3=two–three, 4=four+). Falls back to the attendance Events count if the calendar can\'t load.',
@@ -315,6 +320,56 @@ function scoreFromThresholds(value, thresholds) {
   return 1
 }
 
+// ── GPA = overall Progress Report average ─────────────────────────────────────
+// The student's average in each class on the latest Progress Report that has
+// started (the "Avg." at the end of a class's row in the Progress Reports grid:
+// each Area of Assessment option has a value, e.g. Consistently 4 ... Rarely 1;
+// Absent has none and is left out), then the average of those class averages
+// (the grid's "Performance Avg."). The same method Reports Check uses per class.
+function parseCompassDate(v) {
+  if (v instanceof Date) return isNaN(v) ? null : v
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(v == null ? '' : v).trim())
+  var d = m ? new Date(+m[3], +m[2] - 1, +m[1]) : new Date(v)
+  return v == null || v === '' || isNaN(d) ? null : d
+}
+
+// The latest progress cycle that has already started.
+function pickProgressCycle(cycles, now) {
+  var best = null
+  $.each(cycles || [], function() {
+    var s = parseCompassDate(this.start)
+    if (!s || s > now) return
+    if (!best || s > best.s) best = { s: s, id: this.id, name: this.name || ('Progress cycle ' + this.id) }
+  })
+  return best
+}
+
+// GetResultsByCycleAndActivity -> { userId: average } (one class, every student).
+function progressAverages(results) {
+  var out = {}
+  var d = (results && results.d) || {}
+  var aoas = {}
+  $.each(d.aoas || [], function() { aoas[this.id] = this })
+  $.each(d.entities || [], function() {
+    var vals = []
+    $.each(this.results || [], function() {
+      var aoa = aoas[this.id], res = this.result
+      var opt = aoa && $.grep(aoa.options || [], function(o) { return o.id == res })[0]
+      var v = opt ? Number(opt.value) : NaN
+      if (isFinite(v) && v) vals.push(v)
+    })
+    if (vals.length) out[this.id] = vals.reduce(function(a, b) { return a + b }, 0) / vals.length
+  })
+  return out
+}
+
+// One student's overall: the average of their class averages.
+// classAvgs: the student's average in each class that has one. asked/failed: classes looked up / that failed to load.
+function overallFromClasses(classAvgs, asked, failed, cycleName) {
+  var n = classAvgs.length
+  return { avg: n ? classAvgs.reduce(function(a, b) { return a + b }, 0) / n : null, classes: n, asked: asked, failed: failed, cycleName: cycleName, problem: '' }
+}
+
 // ── API ───────────────────────────────────────────────────────────────────────
 function compassPost(endpoint, payload, extra) {
   return $.ajax(endpoint + "?_dc=" + Date.now(), Object.assign({
@@ -342,7 +397,12 @@ function getAllAttendance(userId) {
   })
 }
 
+var tasksByUser = {} // KATs and GPA both need a student's tasks: ask Compass once
 function getTasks(user) {
+  if (!tasksByUser[user]) tasksByUser[user] = fetchTasks(user)
+  return tasksByUser[user]
+}
+function fetchTasks(user) {
   return compassPost("/Services/Subjects.svc/GetAllAcademicGroups", { page: 1, start: 0, limit: 25 })
     .then(function(cycles) {
       var currentCycle = cycles.d.filter(function(cycle) { return cycle.isRelevant })[0].id
@@ -370,8 +430,76 @@ function isYear10(yearLevel) {
   return /^(Year|Yr)?\s*10\b/i.test(String(yearLevel || '').trim())
 }
 
-function getGPA(user) {
-  return compassPost("/Services/Gpa.svc/GetOverallGraphData", { userId: user }, { user: user })
+// Progress cycles (published + open), fetched once. Resolves to a list, or null if neither list loads.
+var progressCyclesPromise = null
+function getProgressCycles() {
+  if (!progressCyclesPromise) {
+    var one = function(url) {
+      var d = $.Deferred()
+      compassPost(url, { page: 1, start: 0, limit: 25 }).done(function(r) { d.resolve((r && r.d) || []) }).fail(function() { d.resolve(null) })
+      return d.promise()
+    }
+    var all = $.Deferred()
+    $.when(one('/Services/Gpa.svc/GetPublishedCycles'), one('/Services/Gpa.svc/GetOpenCycles')).done(function(a, b) {
+      if (a === null && b === null) { all.resolve(null); return }
+      var seen = {}, list = []
+      $.each((a || []).concat(b || []), function() { if (!seen[this.id]) { seen[this.id] = true; list.push(this) } })
+      all.resolve(list)
+    })
+    progressCyclesPromise = all.promise()
+  }
+  return progressCyclesPromise
+}
+
+// One request per class (it returns every student in it), at most 4 at once, cached.
+// Resolves (never fails) to { userId: average } or null if the class could not be loaded.
+var classAverageCache = {}, classAvgRunning = 0, classAvgWaiting = []
+function classAvgPump() {
+  while (classAvgRunning < 4 && classAvgWaiting.length) { classAvgRunning++; classAvgWaiting.shift()() }
+}
+function getClassAverages(cycleId, classId) {
+  var key = cycleId + '|' + classId
+  if (!classAverageCache[key]) {
+    var d = $.Deferred()
+    classAvgWaiting.push(function() {
+      compassPost("/Services/Gpa.svc/GetResultsByCycleAndActivity", { cycleId: cycleId, entityId: classId, editing: false })
+        .done(function(r) { d.resolve(progressAverages(r)) })
+        .fail(function() { d.resolve(null) })
+        .always(function() { classAvgRunning--; classAvgPump() })
+    })
+    classAverageCache[key] = d.promise()
+    classAvgPump()
+  }
+  return classAverageCache[key]
+}
+
+// The student's classes come from their learning tasks (each task names its class by activityId).
+// Resolves to { avg, classes, asked, failed, cycleName, problem }; rejects only if the task list itself fails.
+function getOverallGPA(user) {
+  var d = $.Deferred()
+  var say = function(problem, cycleName) { d.resolve({ avg: null, classes: 0, asked: 0, failed: 0, cycleName: cycleName || '', problem: problem }) }
+  getProgressCycles().done(function(cycles) {
+    if (cycles === null) { say('the Progress Report list could not be loaded'); return }
+    var pc = pickProgressCycle(cycles, new Date())
+    if (!pc) { say('no Progress Report has started yet'); return }
+    getTasks(user).done(function(tasks) {
+      var seen = {}, ids = []
+      $.each((tasks && tasks.d && tasks.d.data) || [], function() {
+        if (this.activityId != null && !seen[this.activityId]) { seen[this.activityId] = true; ids.push(this.activityId) }
+      })
+      if (!ids.length) { say("this student's classes could not be found", pc.name); return }
+      $.when.apply($, ids.map(function(id) { return getClassAverages(pc.id, id) })).done(function() {
+        var maps = ids.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
+        var avgs = [], failed = 0
+        $.each(maps, function(i, m) {
+          if (m === null) { failed++; return }
+          if (typeof m[user] === 'number') avgs.push(m[user])
+        })
+        d.resolve(overallFromClasses(avgs, ids.length, failed, pc.name))
+      })
+    }).fail(function(xhr) { d.reject(xhr) })
+  })
+  return d.promise()
 }
 
 // Per-student Chronicle feed (all classes). Without filterCategoryIds this
@@ -495,7 +623,7 @@ function loadStudents(students) {
         try { loadTasks(tasks, user, yearLevel) } catch (e) { showLoadError(user, 'kats', 'learning tasks', null, e) }
       })
     })
-    loadInto(getGPA(user), user, 'gpa', 'GPA', function(data) { loadGPA.call({ user: user }, data) })
+    loadInto(getOverallGPA(user), user, 'gpa', 'GPA', function(data) { loadGPA.call({ user: user }, data) })
     loadBehaviour(user)
   })
 }
@@ -619,35 +747,37 @@ function loadTasks(tasks, user, yearLevel) {
 }
 
 // ── GPA ───────────────────────────────────────────────────────────────────────
-function loadGPA(cycles) {
+function showGpaProblem(user, reason) {
+  if (window.console) console.error('[Rubric Calculator] GPA unavailable for user ' + user + ': ' + reason)
+  var el = $('.dash' + user + ' .gpa')
+  el.empty()
+  el.append(scoreBadge('?'))
+  el.append($('<span>').addClass('detail-text-danger').text('GPA unavailable: ' + reason))
+  var total = $('.dash' + user + ' .total')
+  if (!total.children().length) total.empty().append($('<span>').addClass('detail-text-danger').text('Incomplete'))
+}
+
+function loadGPA(g) {
   var user = this.user
   var el = $('.dash' + user + ' .gpa')
 
-  if (!cycles.d.length) {
+  if (g.avg === null) {
+    if (g.problem || g.failed) {
+      // We could not work it out: say so (and mark Total incomplete), never show a made-up score.
+      showGpaProblem(user, g.problem || (g.failed + ' of ' + g.asked + ' class lookups failed'))
+      return
+    }
     el.append(scoreBadge('?'))
     el.append($('<span>').addClass('detail-text').text('No data'))
     recordScore(user, 'gpa', 1)
     return
   }
 
-  var latest = cycles.d[cycles.d.length - 1].score
-  var score = scoreFromThresholds(latest, GPA_THRESHOLDS)
+  var score = scoreFromThresholds(g.avg, GPA_THRESHOLDS)
   el.append(scoreBadge(score))
-
-  if (cycles.d.length >= 2) {
-    var prev   = cycles.d[cycles.d.length - 2].score
-    var growth = latest - prev
-    var sign   = growth > 0 ? '▲' : (growth < 0 ? '▼' : '–')
-    var cls    = growth > 0 ? 'growth-positive' : (growth < 0 ? 'growth-negative' : 'growth-neutral')
-    el.append(
-      $('<span>').addClass('detail-text').html(
-        'GPA ' + latest.toFixed(2) +
-        ' &nbsp;<span class="' + cls + '">' + sign + ' ' + Math.abs(growth).toFixed(2) + '</span>'
-      )
-    )
-  } else {
-    el.append($('<span>').addClass('detail-text').text('GPA ' + latest.toFixed(2)))
-  }
+  var text = 'GPA ' + g.avg.toFixed(2) + ' · ' + g.classes + ' class' + (g.classes !== 1 ? 'es' : '')
+  el.append($('<span>').addClass('detail-text').text(text).attr('title', 'Average of the class averages on "' + g.cycleName + '"' + (g.failed ? ' (' + g.failed + ' of ' + g.asked + ' classes could not be loaded)' : '')))
+  if (g.failed) el.append($('<span>').addClass('detail-text-danger').text(' ' + g.failed + ' class' + (g.failed !== 1 ? 'es' : '') + ' missing'))
   recordScore(user, 'gpa', score)
 }
 
