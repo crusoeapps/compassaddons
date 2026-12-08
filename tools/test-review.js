@@ -52,7 +52,7 @@ function world(over = {}) {
 }
 
 async function boot(w) {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true })
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://compass.example/', runScripts: 'outside-only', pretendToBeVisual: true })
   const win = dom.window, $ = require('jquery')(win)
   win.$ = win.jQuery = $
   win.Compass = { organisationUserId: 1, schoolId: 1, organisationUserRoles: { ReportsAdmin: !!w.admin } }
@@ -79,6 +79,7 @@ async function boot(w) {
     }, 0)
     return d
   }
+  if (w.storage) win.localStorage.setItem('rcChecked', w.storage)
   win.eval(src)
   await settle($)
   return { win, $, log, alerts, errors, gpa, text: () => $('#dash').text() }
@@ -268,5 +269,61 @@ t('awards panel (whole page): Excellence for the student who qualifies, a plain 
   assert(/- excellence: 1/.test(text), text)
   assert(/Not Assessed or Not Submitted on the report: 1/.test(text), text)
   assert(!/\bS1\b|\bS2\b/.test(text), 'no student names')
+})
+
+// ── Tick boxes on warning rows ──
+const warnRows = $ => $('.rc-summary-row').filter((i, e) => $(e).find('.rc-summary-count.warning').length)
+t('warning rows get a tick box; error rows do not', async () => {
+  const bad = lt(KAT1, { 1: 3 }); bad.taskReportDescription = ''
+  const { $, errors } = await boot(world({ tasks: ok({ d: { data: [bad] } }) }))
+  assert.deepStrictEqual(errors, [])
+  const rows = $('.rc-summary-row')
+  const w = warnRows($), e = $('.rc-summary-row').filter((i, el) => $(el).find('.rc-summary-count.error').length)
+  assert(w.length >= 1 && e.length >= 1, 'need both kinds: ' + rows.length)
+  assert.strictEqual(w.find('.rc-summary-tick').length, w.length)
+  assert.strictEqual(e.find('.rc-summary-tick').length, 0)
+})
+t('ticking asks "I am sure I have checked"; only confirming turns the row green and the class dot green', async () => {
+  const { $ } = await boot(world())
+  const row = warnRows($).first(), tickBox = row.find('.rc-summary-tick')
+  assert(row.length && /warning/.test('warning'))
+  const sev = () => $('.rc-act-status-dot').attr('class')
+  tickBox.click(); await tick()
+  assert(!row.hasClass('checked'), 'not green before confirming')
+  assert(/I am sure I have checked/.test($('.rc-summary-confirm').text()))
+  $('.rc-confirm-no').click(); await tick()
+  assert.strictEqual($('.rc-summary-confirm').length, 0); assert(!row.hasClass('checked'))
+  tickBox.click(); await tick()
+  $('.rc-summary-confirm button').first().click(); await tick()
+  assert(row.hasClass('checked') && tickBox.prop('checked'))
+  assert.strictEqual($('.rc-summary-confirm').length, 0)
+  const onlyWarningsLeft = warnRows($).not('.checked').length === 0
+  if (onlyWarningsLeft && !$('.rc-summary-count.error').length) assert(/dot-green/.test(sev()), sev())
+  tickBox.click(); await tick()
+  assert(!row.hasClass('checked'), 'unticking is immediate')
+  assert(/dot-amber/.test(sev()), sev())
+})
+t('a ticked warning survives Refresh and stays ticked in a new page load; a different warning is not pre-ticked', async () => {
+  const a = await boot(world())
+  const t1 = warnRows(a.$).first().find('.rc-summary-tick'); t1.click(); await tick()
+  a.$('.rc-summary-confirm button').first().click(); await tick()
+  const saved = a.win.localStorage.getItem('rcChecked')
+  assert(saved && !/S1|S2|10MAG2/.test(saved), 'no names stored: ' + saved)
+  a.win.rcRefreshAll(); await settle(a.$)
+  assert(warnRows(a.$).first().hasClass('checked'), 'kept after refresh')
+  const b = await boot(world({ storage: saved }))
+  assert(warnRows(b.$).first().hasClass('checked'), 'kept after reload')
+  const c = await boot(world({ storage: saved, tasks: ok({ d: { data: [lt(KAT1, { 1: 3, 2: 3 })] } }) }))
+  assert.strictEqual(warnRows(c.$).filter('.checked').length, 0, 'a different warning is not pre-ticked')
+})
+t('a ticked row is left out of the Email list (all ticked -> "no outstanding issues")', async () => {
+  const { $, alerts } = await boot(world({ admin: true }))
+  const rows = $('.rc-summary-row'); assert(rows.length >= 1 && warnRows($).length === rows.length, 'all warnings: ' + rows.length)
+  $('.rc-email-btn').click(); await settle($)
+  assert(/no email address/.test(alerts[0]), 'unticked rows are emailed: ' + alerts[0])
+  for (let k = 0; k < rows.length; k++) { rows.eq(k).find('.rc-summary-tick').click(); await tick(); $('.rc-summary-confirm button').first().click(); await tick() }
+  assert.strictEqual($('.rc-summary-row.checked').length, rows.length)
+  $('.rc-email-btn').click(); await settle($)
+  assert(/no outstanding issues/.test(alerts[1]), alerts.join(' | '))
 })
 chain.then(() => console.log(`\n${pass} passed`))

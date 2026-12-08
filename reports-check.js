@@ -1,4 +1,4 @@
-// Current version at 7 December 2026 (class GPA) (keep RC_VERSION below in step)
+// Current version at 8 December 2026 (tick to confirm warnings) (keep RC_VERSION below in step)
 $(document).ready(function() {
 
   if (!window.single) {
@@ -596,6 +596,19 @@ $(document).ready(function() {
       flex-shrink: 0;
     }
     #dash .rc-summary-row.open .rc-summary-chevron { transform: rotate(90deg); }
+    #dash .rc-summary-row.checked { background: #dcfce7; }
+    #dash .rc-summary-row.checked .rc-summary-row-label { color: #166534; }
+    #dash .rc-summary-row.checked .rc-summary-count { background: #bbf7d0; color: #166534; }
+    #dash .rc-summary-tick { flex-shrink: 0; width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: #16a34a; }
+    #dash .rc-summary-confirm {
+      padding: 7px 10px 8px 22px; background: #f0fdf4; border-bottom: 1px solid #bbf7d0;
+      font-size: 11.5px; color: #166534; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
+    #dash .rc-summary-confirm button {
+      font: inherit; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+      border: 1px solid #16a34a; background: #16a34a; color: #fff;
+    }
+    #dash .rc-summary-confirm button.rc-confirm-no { background: #fff; color: #166534; }
     #dash .rc-summary-empty {
       padding: 10px;
       font-size: 11.5px;
@@ -676,6 +689,7 @@ $(document).ready(function() {
       #dash .rc-staff-body,
       #dash .rc-activity-body,
       #dash .rc-summary-detail { display: block !important; }
+      #dash .rc-summary-confirm, #dash .rc-summary-tick { display: none !important; }
     }
 
   </style></div>`).appendTo('body')
@@ -770,6 +784,27 @@ $(document).ready(function() {
     updateStats()
   }
 
+  // ── "I have checked this" ticks on warning rows ──────────────────────────
+  // A teacher can tick a warning once they have checked it in Compass. The tick
+  // is kept in this browser only (no names stored: the key is a hash of the
+  // class, the row and the affected students, so it resets if those change).
+  var CHECKED_KEY = 'rcChecked'
+  function checkHash(str) {
+    var h = 5381
+    for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0
+    return h.toString(36)
+  }
+  function readChecked() {
+    try { return JSON.parse(localStorage.getItem(CHECKED_KEY)) || {} } catch (e) { return {} }
+  }
+  function writeChecked(id, on) {
+    try {
+      var all = readChecked()
+      if (on) all[id] = 1; else delete all[id]
+      localStorage.setItem(CHECKED_KEY, JSON.stringify(all))
+    } catch (e) { /* storage blocked: the tick lasts until refresh */ }
+  }
+
   // The dashboard's buttons are <div>/<span>s. Make them reachable with Tab and
   // usable with Enter/Space, and give icon-only ones a spoken name.
   function asButton($el, label) {
@@ -790,7 +825,7 @@ $(document).ready(function() {
   // ── Top bar ───────────────────────────────────────────────────────────────
   // Shown in the top bar. GitHub Pages and the browser can serve an older copy
   // for up to ~15 minutes after an update; this shows which one is running.
-  var RC_VERSION = '7 December 2026 (class GPA)'
+  var RC_VERSION = '8 December 2026 (tick to confirm warnings)'
   var topbar = $('<div>').addClass('rc-topbar').appendTo('#dash')
   $('<h1>').text('Reports Check 2.0').appendTo(topbar)
   $('<span>').addClass('rc-version').text('version ' + RC_VERSION).appendTo(topbar)
@@ -988,7 +1023,7 @@ $(document).ready(function() {
     // .rc-summary-detail) but this function was never updated to match,
     // so Email always reported "no outstanding issues" regardless of the
     // real state. Read from the current structure instead.
-    $(`#rc-cycle-${cycleId} .rc-summary-row`).each(function() {
+    $(`#rc-cycle-${cycleId} .rc-summary-row`).not('.checked').each(function() {
       var label  = $(this).find('.rc-summary-row-label').text().trim()
       var detail = $(this).next('.rc-summary-detail').text().trim()
       lines.push(label + (detail ? ' — ' + detail : ''))
@@ -1093,6 +1128,42 @@ $(document).ready(function() {
             r.count.text(r.names.length + (r.names.length === 1 ? ' student' : ' students'))
             r.detail.text(r.names.join(', '))
           },
+          // Add a tick box to each warning row. onChange runs after any tick change.
+          addTicks: function(scope, onChange) {
+            var saved = readChecked()
+            Object.keys(rows).forEach(function(k) {
+              var r = rows[k]
+              if (r.sev !== 'warning' || r.tick) return
+              var id = checkHash(scope + '|' + k + '|' + r.names.slice().sort().join(','))
+              var tick = $('<input type="checkbox">').addClass('rc-summary-tick')
+                .attr('aria-label', 'I have checked: ' + k).prependTo(r.row)
+              r.tick = tick
+              function setChecked(on) {
+                r.row.toggleClass('checked', on); tick.prop('checked', on)
+                writeChecked(id, on)
+                onChange()
+              }
+              tick.click(function(e) { e.stopPropagation() }) // don't open/close the row
+              tick.on('change', function() {
+                if (!tick.prop('checked')) { setChecked(false); return }
+                tick.prop('checked', false) // only ticked once confirmed
+                if (r.confirm) return
+                r.confirm = $('<div>').addClass('rc-summary-confirm').attr('role', 'alert').insertAfter(r.detail)
+                $('<span>').text('Have you checked this in Compass? Only confirm if you are sure.').appendTo(r.confirm)
+                $('<button type="button">').text('I am sure I have checked').appendTo(r.confirm).click(function() {
+                  r.confirm.remove(); r.confirm = null; setChecked(true)
+                })
+                $('<button type="button">').addClass('rc-confirm-no').text('Not yet').appendTo(r.confirm).click(function() {
+                  r.confirm.remove(); r.confirm = null
+                })
+              })
+              if (saved[id]) { r.row.addClass('checked'); tick.prop('checked', true) }
+            })
+          },
+          // true if any warning row has not been ticked
+          hasUncheckedWarning: function() {
+            return Object.keys(rows).some(function(k) { return rows[k].sev === 'warning' && !rows[k].row.hasClass('checked') })
+          },
           renderEmptyIfNone: function() {
             if (Object.keys(rows).length === 0) {
               $('<div>').addClass('rc-summary-empty').text('No issues').appendTo(body)
@@ -1145,6 +1216,21 @@ $(document).ready(function() {
         }
         ltGroup.renderEmptyIfNone()
         semGroup.renderEmptyIfNone()
+        var scope = cycleId + '|' + entityId
+        ltGroup.addTicks(scope + '|lt', refreshTickDot)
+        semGroup.addTicks(scope + '|sem', refreshTickDot)
+        refreshTickDot()
+      }
+
+      // Warnings the teacher has ticked no longer count: the class goes green
+      // when nothing but ticked warnings is left (errors always stay red).
+      function refreshTickDot() {
+        if (dot.hasClass('dot-red') || dot.hasClass('dot-blue')) return
+        var open = ltGroup.hasUncheckedWarning() || semGroup.hasUncheckedWarning()
+        dot.removeClass('dot-amber dot-green').addClass(open ? 'dot-amber' : 'dot-green')
+        dot.attr('title', open ? 'Has warnings' : 'No issues found (warnings checked)')
+        recomputeStats()
+        updatePill()
       }
 
       // ── Excellence & Endeavour (semester awards) ──
@@ -1483,6 +1569,10 @@ $(document).ready(function() {
         }
         dot.attr('title', dot.hasClass('dot-red') ? 'Has errors' : dot.hasClass('dot-amber') ? 'Has warnings' : dot.hasClass('dot-green') ? 'No issues found' : 'Loading')
         recomputeStats()
+        updatePill()
+      }
+
+      function updatePill() {
         var dots = staffBody.find('.rc-act-status-dot')
         if (dots.filter('.dot-blue').length) return // other classes still loading
         if (dots.filter('.dot-red').length) {
