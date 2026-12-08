@@ -1,6 +1,9 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
-// Updated: 7 December 2026 (GPA is now the overall Progress Report average)
+// Updated: 8 December 2026 (Years 7-9: exams need a real submitted status in KATs)
+// 8 Dec 2026: Years 7-9 KATs: exams are no longer counted as submitted automatically;
+//          they use their Compass submission status like any other task.
+// Earlier: 7 December 2026 (GPA is now the overall Progress Report average)
 // 7 Dec 2026: GPA = the student's average across ALL their classes on the latest
 //          Progress Report (the grid's 'Performance Avg.'), not the last point of
 //          the overall GPA graph, which can be an older cycle and show a number
@@ -279,7 +282,7 @@ $('<div>').addClass('button-print').text('🖨 Print to PDF')
 
 var headers = {
   'Name':            '',
-  'KATs':            'Key Assessment Tasks score (1–4). 1=<50% submitted, 2=≥50% submitted, 3=all submitted, 4=all submitted by due date. Pending tasks (not submitted, not yet overdue) are not counted. Exams (any task with exam/examination in its name) always count as on time, whatever their submission status, and are excluded for Year 10 students. Year 10 English Key Assessment Task 4 is not counted.',
+  'KATs':            'Key Assessment Tasks score (1–4). 1=<50% submitted, 2=≥50% submitted, 3=all submitted, 4=all submitted by due date. Pending tasks (not submitted, not yet overdue) are not counted. Years 7-9: every task, exams included, must be marked submitted. Other years: exams (any task with exam/examination in its name) always count as on time, whatever their submission status, and are excluded for Year 10 students. Year 10 English Key Assessment Task 4 is not counted.',
   'GPA':             'Grade Point Average (1–4): the average of each class average on the latest Progress Report (the grid Performance Avg.). 1=2.5 or lower, 2=above 2.5, 3=above 3.5, 4=3.75 or higher.',
   'Attendance':      'Overall attendance across all classes. 1=≤90%, 2=>90%, 3=>95%, 4=>98%.',
   'Behaviour':       "Behaviour & conduct (1–4) across ALL classes. Based on: Detention, Suspension, Attitude/Behaviour, Out of Class, REAL Behaviour Not Shown, Non Negotiable Behaviour, and REAL Commendation. Marked 'this class only' when Compass won't return the student's whole Chronicle.",
@@ -428,6 +431,10 @@ function getYearLevel(user) {
 
 function isYear10(yearLevel) {
   return /^(Year|Yr)?\s*10\b/i.test(String(yearLevel || '').trim())
+}
+// Years 7, 8 and 9: every task, exams included, must be marked submitted.
+function isYear7to9(yearLevel) {
+  return /^(Year|Yr)?\s*[789]\b/i.test(String(yearLevel || '').trim())
 }
 
 // Progress cycles (published + open), fetched once. Resolves to a list, or null if neither list loads.
@@ -683,6 +690,9 @@ function loadTasks(tasks, user, yearLevel) {
   var total = 0, submitted = 0, ontime = 0, overdue = 0, late = 0, pending = 0
   // Year 10 only: exams don't count towards work completed
   var excludeExams = isYear10(yearLevel)
+  // Years 7-9 only: an exam needs its real submitted status, like any other task.
+  // (Other years, or an unknown year level, keep the old rule: exams count as on time.)
+  var examsNeedSubmission = isYear7to9(yearLevel)
   var examsExcluded = 0
   var tasksExcluded = []
 
@@ -694,9 +704,10 @@ function loadTasks(tasks, user, yearLevel) {
       // Any task with "exam"/"examination" in its name (whole word, so not
       // "example"). Exams usually have no online submission in Compass, so
       // their submission status is ignored: they always count as on time.
+      // Exception: Years 7-9 (examsNeedSubmission) use the real status.
       var isExam = /\bexam(s|ination|inations)?\b/i.test(this.name || '')
       if (isExam && excludeExams) { examsExcluded++; return }
-      if (isExam) { total++; submitted++; ontime++; return }
+      if (isExam && !examsNeedSubmission) { total++; submitted++; ontime++; return }
       var status = this.students[0].submissionStatus
       // Pending (not submitted, not yet overdue) isn't counted either way;
       // the Total is flagged instead so it's clear the score may change.
