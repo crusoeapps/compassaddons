@@ -81,7 +81,8 @@ function lookup(world) {
   }
   const getTasks = u => { const d = $.Deferred(); world.tasksFail ? d.reject({ status: 500 }) : d.resolve({ d: { data: (world.tasks || {})[u] || [] } }); return d.promise() }
   const fn = new Function('$', 'compassPost', 'getTasks', src.slice(a, b) + asyncCode + '; return getOverallGPA')($, compassPost, getTasks)
-  const ask = u => new Promise(res => fn(u).then(r => res({ ok: r }), x => res({ rejected: x })))
+  const att = () => { const d = $.Deferred(); world.attFail ? d.reject({ status: 500 }) : d.resolve({ d: world.attendance || [] }); return d.promise() }
+  const ask = u => new Promise(res => fn(u, world.noAtt ? undefined : att()).then(r => res({ ok: r }), x => res({ rejected: x })))
   return { ask, calls, flight }
 }
 const tk = id => ({ activityId: id, name: 'task' })
@@ -123,6 +124,25 @@ t('no Progress Report has started -> clear problem', async () => {
 })
 t('the student\'s task list failing is reported as a failed request', async () => {
   const r = await lookup({ tasksFail: true }).ask(1); assert(r.rejected && r.rejected.status === 500)
+})
+
+t('classes with NO learning tasks are found from the attendance summary and counted in the overall', async () => {
+  const L = lookup({ tasks: { 1: [tk(100)] }, attendance: [{ aid: 100, an: 'A' }, { aid: 200, an: 'B' }, { aid: 300, an: 'C' }, { aid: 0, an: 'School Activities' }, { aid: -1, an: 'Events' }],
+    results: { 100: { 1: 4 }, 200: { 1: 3 }, 300: { 1: 2 } } })
+  const r = (await L.ask(1)).ok
+  assert.strictEqual(r.avg, 3); assert.strictEqual(r.classes, 3); assert.strictEqual(r.asked, 3, 'aid 0 and -1 are not classes; 100 is not asked twice')
+})
+t('attendance summary fails -> the task classes still give a GPA (no crash)', async () => {
+  const r = (await lookup({ attFail: true, tasks: { 1: [tk(100)] }, results: { 100: { 1: 3.5 } } }).ask(1)).ok
+  assert.strictEqual(r.avg, 3.5)
+})
+t('no tasks at all but attendance has classes -> GPA still works', async () => {
+  const r = (await lookup({ tasks: { 1: [] }, attendance: [{ aid: 7 }], results: { 7: { 1: 3 } } }).ask(1)).ok
+  assert.strictEqual(r.avg, 3)
+})
+t('a class from attendance with no Progress Report result for the student is skipped, not counted as zero', async () => {
+  const r = (await lookup({ tasks: { 1: [] }, attendance: [{ aid: 7 }, { aid: 8 }], results: { 7: { 1: 4 }, 8: { 9: 1 } } }).ask(1)).ok
+  assert.strictEqual(r.avg, 4); assert.strictEqual(r.classes, 1)
 })
 
 // What the cell shows
