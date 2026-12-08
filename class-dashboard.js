@@ -1,5 +1,7 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
+// 8 Dec 2026: GPA overall now takes the student's classes from their tasks AND their attendance summary,
+//          so classes with no learning tasks are included in the overall average.
 // Updated: 8 December 2026 (tasks and GPA read the Semester 2 timetable; calendar month-by-month fallback)
 // 8 Dec 2026: learning tasks come from the current Compass timetable cycle, never a Step Up
 //          timetable (falls back to the group named for this semester); calendar events retry month by month if the
@@ -500,9 +502,12 @@ function getClassAverages(cycleId, classId) {
   return classAverageCache[key]
 }
 
-// The student's classes come from their learning tasks (each task names its class by activityId).
+// The student's classes: every class named by their learning tasks (activityId) PLUS every class in
+// their attendance summary (aid above 0; aid 0 is "School Activities"). Tasks alone missed classes with
+// no learning tasks, which made the GPA the average of only some classes. A class with no Progress Report
+// result for the student is skipped; one that fails to load is counted as missing and shown.
 // Resolves to { avg, classes, asked, failed, cycleName, problem }; rejects only if the task list itself fails.
-function getOverallGPA(user) {
+function getOverallGPA(user, attendance) {
   var d = $.Deferred()
   var say = function(problem, cycleName) { d.resolve({ avg: null, classes: 0, asked: 0, failed: 0, cycleName: cycleName || '', problem: problem }) }
   getProgressCycles().done(function(cycles) {
@@ -510,10 +515,14 @@ function getOverallGPA(user) {
     var pc = pickProgressCycle(cycles, new Date())
     if (!pc) { say('no Progress Report has started yet'); return }
     getTasks(user).done(function(tasks) {
+      var rowsReady = $.Deferred()
+      if (attendance && attendance.then) attendance.then(function(a) { rowsReady.resolve((a && a.d) || []) }, function() { rowsReady.resolve([]) })
+      else rowsReady.resolve([])
+      rowsReady.done(function(attRows) {
       var seen = {}, ids = []
-      $.each((tasks && tasks.d && tasks.d.data) || [], function() {
-        if (this.activityId != null && !seen[this.activityId]) { seen[this.activityId] = true; ids.push(this.activityId) }
-      })
+      var addId = function(id) { if (id != null && id > 0 && !seen[id]) { seen[id] = true; ids.push(id) } }
+      $.each((tasks && tasks.d && tasks.d.data) || [], function() { addId(this.activityId) })
+      $.each(attRows, function() { addId(this.aid) })
       if (!ids.length) { say("this student's classes could not be found", pc.name); return }
       $.when.apply($, ids.map(function(id) { return getClassAverages(pc.id, id) })).done(function() {
         var maps = ids.length === 1 ? [arguments[0]] : Array.prototype.slice.call(arguments)
@@ -523,6 +532,7 @@ function getOverallGPA(user) {
           if (typeof m[user] === 'number') avgs.push(m[user])
         })
         d.resolve(overallFromClasses(avgs, ids.length, failed, pc.name))
+      })
       })
     }).fail(function(xhr) { d.reject(xhr) })
   })
@@ -650,7 +660,7 @@ function loadStudents(students) {
         try { loadTasks(tasks, user, yearLevel) } catch (e) { showLoadError(user, 'kats', 'learning tasks', null, e) }
       })
     })
-    loadInto(getOverallGPA(user), user, 'gpa', 'GPA', function(data) { loadGPA.call({ user: user }, data) })
+    loadInto(getOverallGPA(user, attendance), user, 'gpa', 'GPA', function(data) { loadGPA.call({ user: user }, data) })
     loadBehaviour(user)
   })
 }
