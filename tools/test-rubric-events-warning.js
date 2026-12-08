@@ -45,3 +45,12 @@ console.log(`\n${pass} passed`)
   })
   console.log(`\n${pass} passed (with fields)`)
 }
+t('the attendance summary Events row numbers are shown in the cell (numbers only, no names)', () => {
+  const $ = require('jquery')(new JSDOM('<body><div class="dash1"><div class="extra-curricular"></div></div></body>').window)
+  const f = new Function('$', 'scoreBadge', 'scoreFromThresholds', 'recordScore', src.slice(a, b) + '; return function(rows, st) { extraCurricular[1] = st; loadExtraCurricular(rows, 1) }')(
+    $, s => $('<span>').text(s), () => 1, () => {})
+  f({ d: [{ sn: 'Events', an: 'Mr Example', aid: 0, im: 12, npu: 12, ta: 0 }, { sn: 'English', im: 40, npu: 1, ta: 97 }] }, { calendarReady: true, groups: { Excursion: 2 } })
+  const txt = $('.extra-curricular').text()
+  assert(/Events row: .*im=12/.test(txt) && /npu=12/.test(txt) && /ta=0/.test(txt) && /aid=0/.test(txt), txt)
+  assert(!/Example/.test(txt), 'no names'); assert(!/97/.test(txt), 'only the Events row')
+})
