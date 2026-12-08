@@ -36,6 +36,11 @@ const opt = (id, v) => ({ id, value: v })
 // a class result for fictional students: avgs = { userId: average }, as one Area of Assessment whose option value is the average
 const classResult = avgs => ({ d: { aoas: [{ id: 1, options: Object.entries(avgs).map(([u, v]) => opt(+u, v)) }], entities: Object.entries(avgs).map(([u]) => ({ id: +u, results: [{ id: 1, result: +u }] })) } })
 
+t('REPORTED CASE (Year 9 student, Term Four 2026): eight class averages from the grid -> 3.53, the grid\'s bottom-right Performance Avg.', () => {
+  // class "Avg." column as read from the grid: 3.75, 4, 3.25, 4, 3.25, 3.38, 3.5, 3.13 (shown rounded; 3.375 and 3.125 underneath)
+  const o = overallFromClasses([3.75, 4, 3.25, 4, 3.25, 3.375, 3.5, 3.125], 8, 0, 'Progress Report - Term Four 2026')
+  assert.strictEqual(o.avg.toFixed(2), '3.53'); assert.strictEqual(o.classes, 8); assert.strictEqual(score(o.avg), 3)
+})
 t('REPORTED CASE: eight class averages 3.125, 3.625, 3.375, 2.125, 3.75, 4, 2.625, 1.375 -> overall 3.00, not 2.60', () => {
   const o = overallFromClasses([3.125, 3.625, 3.375, 2.125, 3.75, 4, 2.625, 1.375], 8, 0, 'Term Four')
   assert.strictEqual(o.avg, 3); assert.strictEqual(o.classes, 8); assert.strictEqual(score(o.avg), 2)
