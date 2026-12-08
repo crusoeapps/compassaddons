@@ -1,6 +1,10 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
-// Updated: 8 December 2026 (Years 7-9: exams need a real submitted status in KATs)
+// Updated: 8 December 2026 (tasks and GPA read the Semester 2 timetable; calendar month-by-month fallback)
+// 8 Dec 2026: learning tasks come from the academic group named for this semester and year
+//          (not Compass's 'relevant' flag); calendar events retry month by month if the
+//          whole-year request fails.
+// 8 Dec 2026 (earlier): Years 7-9: exams need a real submitted status in KATs
 // 8 Dec 2026: Years 7-9 KATs: exams are no longer counted as submitted automatically;
 //          they use their Compass submission status like any other task.
 // Earlier: 7 December 2026 (GPA is now the overall Progress Report average)
@@ -405,10 +409,25 @@ function getTasks(user) {
   if (!tasksByUser[user]) tasksByUser[user] = fetchTasks(user)
   return tasksByUser[user]
 }
+// The semester timetable to read tasks from: the group named for THIS semester and year
+// (e.g. "Semester 2 2026" or "2026 Semester 2"; Semester 2 starts in July). Compass's own
+// "relevant" flag was picking a group with no tasks, which left KATs and GPA empty.
+// Falls back to the relevant group if no group is named for this semester.
+function pickSemesterGroup(groups, now) {
+  var sem = now.getMonth() >= 6 ? 2 : 1, year = now.getFullYear()
+  var nameOf = function(g) { return String(g.name || g.groupName || g.title || g.longName || '') }
+  var semRe = new RegExp('\\bsem(?:ester)?\\s*' + sem + '\\b', 'i')
+  var yearRe = new RegExp("(?:^|[^0-9])(?:" + year + "|" + String(year).slice(2) + ")(?:[^0-9]|$)")
+  var named = (groups || []).filter(function(g) { return semRe.test(nameOf(g)) && yearRe.test(nameOf(g)) })
+  var relevant = (groups || []).filter(function(g) { return g.isRelevant })
+  return named.filter(function(g) { return g.isRelevant })[0] || named[0] || relevant[0] || null
+}
 function fetchTasks(user) {
   return compassPost("/Services/Subjects.svc/GetAllAcademicGroups", { page: 1, start: 0, limit: 25 })
     .then(function(cycles) {
-      var currentCycle = cycles.d.filter(function(cycle) { return cycle.isRelevant })[0].id
+      var group = pickSemesterGroup(cycles.d, new Date())
+      if (!group) throw new Error('no semester timetable found')
+      var currentCycle = group.id
       return compassPost("/Services/LearningTasks.svc/GetAllLearningTasksByUserId", {
         academicGroupId: currentCycle, userId: user, page: 1, start: 0, limit: 100
       }, { user: user })
@@ -1006,10 +1025,42 @@ function eventKeywordGroup(title) {
   return 'Other'
 }
 
+// If the one-year request is refused (HTTP 500 seen Dec 2026), ask month by month,
+// which is a much smaller request. If any month still fails, report the failure
+// (never a quietly partial count).
+function getUserEventsWithFallback(user) {
+  var out = $.Deferred()
+  getUserEvents(user).done(function(r) { out.resolve(r) }).fail(function(firstXhr) {
+    if (window.console) console.warn('[Rubric Calculator] calendar: whole-year request failed (HTTP ' + (firstXhr && firstXhr.status) + '), trying month by month')
+    var now = new Date(), months = [], m
+    for (m = 0; m <= now.getMonth(); m++) months.push(m)
+    var lists = [], failure = null
+    var pending = months.map(function(mo) {
+      var first = new Date(now.getFullYear(), mo, 1), last = new Date(now.getFullYear(), mo + 1, 0)
+      if (last > now) last = now
+      return compassPost("/Services/Calendar.svc/GetEventsByUser", {
+        userId: user, homePage: true, activityId: null, subjectId: null, locationId: null, staffIds: null,
+        startDate: ymd(first), endDate: ymd(last), page: 1, start: 0, limit: 500
+      }, { user: user }).done(function(r) {
+        var list = r && r.d
+        if (list && !Array.isArray(list)) list = list.data || list.events || []
+        lists.push(Array.isArray(list) ? list : [])
+      }).fail(function(xhr) { failure = failure || xhr })
+    })
+    // Wait for every month, whether it worked or not.
+    var waits = pending.map(function(p) { var w = $.Deferred(); p.always(function() { w.resolve() }); return w.promise() })
+    $.when.apply($, waits).done(function() {
+      if (failure) out.reject(failure)
+      else out.resolve({ d: [].concat.apply([], lists) })
+    })
+  })
+  return out.promise()
+}
+
 var classEventGroups = {} // "type | group" -> { students: {uid:1}, titles: {title:count} }
 
 function loadEventGroups(user) {
-  getUserEvents(user).done(function(r) {
+  getUserEventsWithFallback(user).done(function(r) {
     try {
       var list = r && r.d
       if (list && !Array.isArray(list)) list = list.data || list.events || []
