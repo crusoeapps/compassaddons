@@ -1072,6 +1072,32 @@ function getUserEventsWithFallback(user) {
   return out.promise()
 }
 
+// What fields do calendar events carry? Used to find the field that says whether the student was
+// marked present (not known yet). Records every key name seen, and the (few, short) values of any key
+// whose name looks like attendance. Never records titles, names or ids.
+var eventFieldInfo = { keys: {}, flagged: {}, events: 0 }
+var ATTENDANCE_KEY = /attend|present|absen|roll|status|mark|state|late|explain|approv/i
+function noteEventFields(e) {
+  eventFieldInfo.events++
+  Object.keys(e || {}).forEach(function(k) {
+    eventFieldInfo.keys[k] = (eventFieldInfo.keys[k] || 0) + 1
+    var v = e[k]
+    if (!ATTENDANCE_KEY.test(k) || v === null || typeof v === 'object') return
+    var vals = eventFieldInfo.flagged[k] || (eventFieldInfo.flagged[k] = {})
+    var shown = String(v).slice(0, 30)
+    if (Object.keys(vals).length < 8 || vals[shown]) vals[shown] = (vals[shown] || 0) + 1
+  })
+}
+function eventFieldsText() {
+  var lines = ['Calendar event fields (' + eventFieldInfo.events + ' events, titles and names not recorded)',
+    'All fields: ' + Object.keys(eventFieldInfo.keys).sort().join(', ')]
+  Object.keys(eventFieldInfo.flagged).sort().forEach(function(k) {
+    var vals = eventFieldInfo.flagged[k]
+    lines.push(k + ' = ' + Object.keys(vals).map(function(v) { return JSON.stringify(v) + ' x' + vals[v] }).join(', '))
+  })
+  return lines.join('\n')
+}
+
 var classEventGroups = {} // "type | group" -> { students: {uid:1}, titles: {title:count} }
 
 function loadEventGroups(user) {
@@ -1084,6 +1110,7 @@ function loadEventGroups(user) {
       list.forEach(function(e) {
         // Skip normal timetabled lessons (activityType 1 = class) and anything not yet started.
         if (e.activityType === 1) return
+        noteEventFields(e)
         var start = Date.parse(e.start)
         if (!isNaN(start) && start > now) return
         var title = String(e.title || e.longTitleWithoutTime || e.longTitle || '').trim()
@@ -1141,6 +1168,10 @@ function renderEventGroupSummary() {
       $('<td>').text(titles.length), $('<td>').text(Object.keys(cg.students).length),
       $('<td>').text(titles.slice(0, 5).join('; ') + (titles.length > 5 ? '; …' : ''))))
   })
+  // For checking attendance on events: which fields does the calendar give us?
+  var det = $('<details>').addClass('ec-fields').appendTo(box)
+  $('<summary>').text('Event fields (to check attendance): copy and send to the developer').appendTo(det)
+  $('<textarea>').attr({ readonly: true, rows: 8 }).css({ width: '100%', fontSize: '11px' }).val(eventFieldsText()).appendTo(det)
 }
 
 // ── Kick off ──────────────────────────────────────────────────────────────────

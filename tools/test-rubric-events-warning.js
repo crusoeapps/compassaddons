@@ -28,3 +28,20 @@ t('attendance-count fallback keeps its own calendar-unavailable warning', () => 
   assert(/Calendar unavailable/.test(r.warn), r.warn)
 })
 console.log(`\n${pass} passed`)
+// ── event field recorder ──
+{
+  const a2 = src.indexOf('var eventFieldInfo'), b2 = src.indexOf('var classEventGroups')
+  assert(a2 > 0 && b2 > a2)
+  const f = new Function(src.slice(a2, b2) + '; return { note: noteEventFields, text: eventFieldsText }')()
+  t('event fields: records key names and attendance-looking values, never titles or names', () => {
+    f.note({ title: 'Excursion to Zoo', userName: 'Alex Example', activityId: 5, attendanceStatus: 'Present', rollMarked: true, longTitle: 'x' })
+    f.note({ title: 'Sport Carnival', attendanceStatus: 'Absent', attendanceStatusLong: 'a'.repeat(100), nested: { a: 1 }, activityType: 2 })
+    const txt = f.text()
+    assert(/2 events/.test(txt)); assert(/All fields: .*attendanceStatus.*rollMarked/.test(txt), txt)
+    assert(/attendanceStatus = "Present" x1, "Absent" x1/.test(txt), txt); assert(/rollMarked = "true" x1/.test(txt), txt)
+    assert(!/Zoo|Carnival|Alex|Example/.test(txt), 'no titles or names: ' + txt)
+    assert(!/a{40}/.test(txt), 'long values are cut')
+    assert(!/nested =/.test(txt), 'objects are not copied')
+  })
+  console.log(`\n${pass} passed (with fields)`)
+}
