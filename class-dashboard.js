@@ -967,12 +967,18 @@ var extraCurricular = {} // user -> { attended, attendanceReady, groups, calenda
 function ecState(user) { return extraCurricular[user] || (extraCurricular[user] = {}) }
 
 function loadExtraCurricular(classes, user) {
-  var attended = 0
+  var attended = 0, rowNumbers = ''
   $.each((classes && classes.d) || [], function() {
-    if (String(this.sn || '').trim().toLowerCase() === 'events') attended = Number(this.ta) || 0
+    if (String(this.sn || '').trim().toLowerCase() === 'events') {
+      attended = Number(this.ta) || 0
+      // Every number on the Events row (no names), shown in the cell so we can work out what each means.
+      rowNumbers = Object.keys(this).filter(function(k) { return typeof this[k] === 'number' }, this)
+        .map(function(k) { return k + '=' + this[k] }, this).join(', ')
+    }
   })
   var st = ecState(user)
   st.attended = attended
+  st.eventsRow = rowNumbers
   st.attendanceReady = true
   renderExtraCurricular(user)
 }
@@ -997,6 +1003,7 @@ function renderExtraCurricular(user) {
     // so this count can include events the student missed. Remove when attendance is checked.
     el.append($('<span>').addClass('detail-text-warning').text('\u26A0 Not checked for attendance: may include events not attended').attr('title', 'The calendar lists the events a student is invited to. Whether they were marked present is not checked yet, so treat this score as the most it could be.'))
     if (otherParts.length) el.append($('<span>').addClass('ec-calendar').text('Not counted: ' + otherParts.join(', ')))
+    if (st.eventsRow) el.append($('<span>').addClass('ec-calendar').text('Attendance summary, Events row: ' + st.eventsRow))
   } else if (st.calendarFailed && st.attendanceReady) {
     score = scoreFromThresholds(st.attended, [[4, 4], [2, 3], [1, 2]])
     el.empty()
