@@ -11,24 +11,34 @@ const { JSDOM } = require('jsdom')
 const $ = require('jquery')(new JSDOM('<body></body>').window)
 
 // ── which semester's tasks ──
-const pick = new Function(cut('function pickSemesterGroup', 'function fetchTasks') + '; return pickSemesterGroup')()
+const pick = new Function(cut('function isStepUp', 'function fetchTasks') + '; return pickSemesterGroup')()
 const g = (id, name, isRelevant) => ({ id, name, isRelevant: !!isRelevant })
 const dec = new Date(2026, 11, 8), mar = new Date(2026, 2, 8)
 let pass = 0, chain = Promise.resolve()
 function t(name, fn) { chain = chain.then(async () => { try { await fn(); pass++; console.log('PASS', name) } catch (e) { console.log('FAIL', name, '\n   ', e.message); process.exitCode = 1 } }) }
-t('December: picks "Semester 2 2026" even when Compass flags another group as relevant', () => {
-  const groups = [g(1, 'Semester 1 2026'), g(2, 'Semester 2 2026'), g(3, '2026 Whole Year', true), g(4, 'Semester 2 2025')]
-  assert.strictEqual(pick(groups, dec).id, 2)
+t('uses the current (relevant) timetable cycle, even over a group with a matching semester name', () => {
+  assert.strictEqual(pick([g(1, 'Semester 2 2026'), g(2, 'Timetable Term 4', true)], dec).id, 2)
+  assert.strictEqual(pick([g(1, 'Semester 1 2026'), g(2, 'Semester 2 2026', true)], dec).id, 2)
 })
-t('names in other orders / short years: "2026 Semester 2", "Sem 2 26"', () => {
+t('never a Step Up timetable, even when Compass flags it as current: uses the semester timetable', () => {
+  const groups = [g(1, 'Step Up 2026', true), g(2, 'Semester 2 2026'), g(3, 'Semester 1 2026')]
+  assert.strictEqual(pick(groups, dec).id, 2)
+  assert.strictEqual(pick([g(1, 'Step-Up Timetable', true), g(2, '2026 Semester 2')], dec).id, 2)
+  assert.strictEqual(pick([g(1, 'STEPUP 2026', true), g(2, 'Semester 2 2026')], dec).id, 2)
+})
+t('a Step Up group is skipped but the real current one still wins', () => {
+  assert.strictEqual(pick([g(1, 'Step Up 2026'), g(2, 'Semester 2 2026', true)], dec).id, 2)
+})
+t('only Step Up groups -> nothing (the caller reports it, it does not read Step Up)', () => {
+  assert.strictEqual(pick([g(1, 'Step Up 2026', true)], dec), null)
+})
+t('no relevant group: falls back to the group named for this semester ("2026 Semester 2", "Sem 2 26")', () => {
   assert.strictEqual(pick([g(1, '2026 Semester 1'), g(2, '2026 Semester 2')], dec).id, 2)
   assert.strictEqual(pick([g(1, 'Sem 1 26'), g(2, 'Sem 2 26')], dec).id, 2)
+  assert.strictEqual(pick([g(1, 'Semester 1 2026'), g(2, 'Semester 2 2026')], mar).id, 1)
 })
-t('March: Semester 1 of this year', () => assert.strictEqual(pick([g(1, 'Semester 1 2026'), g(2, 'Semester 2 2026')], mar).id, 1))
-t('last year\'s Semester 2 is never picked; falls back to the relevant group', () => {
-  assert.strictEqual(pick([g(4, 'Semester 2 2025'), g(5, 'Term 4 2026', true)], dec).id, 5)
-})
-t('"Semester 20" or "2026" digits inside other numbers do not match', () => {
+t('last year\'s Semester 2 is never picked by name', () => assert.strictEqual(pick([g(4, 'Semester 2 2025')], dec), null))
+t('"Semester 20" or digits inside other numbers do not match by name', () => {
   assert.strictEqual(pick([g(1, 'Semester 20 2026'), g(2, 'Semester 2 12026')], dec), null)
 })
 t('nothing suitable -> null (the caller reports it)', () => assert.strictEqual(pick([], dec), null))

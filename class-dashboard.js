@@ -1,8 +1,8 @@
 // Advisory Rubric Calculator — class-dashboard.js
 // Crusoe College | crusoeapps.github.io/compassaddons
 // Updated: 8 December 2026 (tasks and GPA read the Semester 2 timetable; calendar month-by-month fallback)
-// 8 Dec 2026: learning tasks come from the academic group named for this semester and year
-//          (not Compass's 'relevant' flag); calendar events retry month by month if the
+// 8 Dec 2026: learning tasks come from the current Compass timetable cycle, never a Step Up
+//          timetable (falls back to the group named for this semester); calendar events retry month by month if the
 //          whole-year request fails.
 // 8 Dec 2026 (earlier): Years 7-9: exams need a real submitted status in KATs
 // 8 Dec 2026: Years 7-9 KATs: exams are no longer counted as submitted automatically;
@@ -409,18 +409,19 @@ function getTasks(user) {
   if (!tasksByUser[user]) tasksByUser[user] = fetchTasks(user)
   return tasksByUser[user]
 }
-// The semester timetable to read tasks from: the group named for THIS semester and year
-// (e.g. "Semester 2 2026" or "2026 Semester 2"; Semester 2 starts in July). Compass's own
-// "relevant" flag was picking a group with no tasks, which left KATs and GPA empty.
-// Falls back to the relevant group if no group is named for this semester.
+// The timetable cycle to read tasks from: Compass's current ("relevant") one, but never a
+// Step Up timetable. If the current one IS a Step Up timetable (or none is flagged), use the
+// group named for this semester and year (e.g. "Semester 2 2026"; Semester 2 starts in July).
+function isStepUp(g) { return /step[\s-]*up/i.test(String(g.name || g.groupName || g.title || g.longName || '')) }
 function pickSemesterGroup(groups, now) {
   var sem = now.getMonth() >= 6 ? 2 : 1, year = now.getFullYear()
   var nameOf = function(g) { return String(g.name || g.groupName || g.title || g.longName || '') }
   var semRe = new RegExp('\\bsem(?:ester)?\\s*' + sem + '\\b', 'i')
   var yearRe = new RegExp("(?:^|[^0-9])(?:" + year + "|" + String(year).slice(2) + ")(?:[^0-9]|$)")
-  var named = (groups || []).filter(function(g) { return semRe.test(nameOf(g)) && yearRe.test(nameOf(g)) })
-  var relevant = (groups || []).filter(function(g) { return g.isRelevant })
-  return named.filter(function(g) { return g.isRelevant })[0] || named[0] || relevant[0] || null
+  var usable = (groups || []).filter(function(g) { return !isStepUp(g) })
+  var relevant = usable.filter(function(g) { return g.isRelevant })
+  var named = usable.filter(function(g) { return semRe.test(nameOf(g)) && yearRe.test(nameOf(g)) })
+  return relevant[0] || named[0] || null
 }
 function fetchTasks(user) {
   return compassPost("/Services/Subjects.svc/GetAllAcademicGroups", { page: 1, start: 0, limit: 25 })
