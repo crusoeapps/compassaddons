@@ -2,6 +2,7 @@
 // Crusoe College | crusoeapps.github.io/compassaddons
 // 8 Dec 2026: GPA overall now takes the student's classes from their tasks AND their attendance summary,
 //          so classes with no learning tasks are included in the overall average.
+// 8 Dec 2026: Extra Curricular shows a warning that events are not yet checked for attendance.
 // Updated: 8 December 2026 (tasks and GPA read the Semester 2 timetable; calendar month-by-month fallback)
 // 8 Dec 2026: learning tasks come from the current Compass timetable cycle, never a Step Up
 //          timetable (falls back to the group named for this semester); calendar events retry month by month if the
@@ -992,6 +993,9 @@ function renderExtraCurricular(user) {
     el.empty()
     el.append(scoreBadge(score))
     el.append($('<span>').addClass('detail-text').text(counted + ' counted event' + (counted !== 1 ? 's' : '') + (countedParts.length ? ' (' + countedParts.join(', ') + ')' : '')))
+    // Interim (Dec 2026): the calendar lists events, not whether the student was marked present,
+    // so this count can include events the student missed. Remove when attendance is checked.
+    el.append($('<span>').addClass('detail-text-warning').text('\u26A0 Not checked for attendance: may include events not attended').attr('title', 'The calendar lists the events a student is invited to. Whether they were marked present is not checked yet, so treat this score as the most it could be.'))
     if (otherParts.length) el.append($('<span>').addClass('ec-calendar').text('Not counted: ' + otherParts.join(', ')))
   } else if (st.calendarFailed && st.attendanceReady) {
     score = scoreFromThresholds(st.attended, [[4, 4], [2, 3], [1, 2]])
