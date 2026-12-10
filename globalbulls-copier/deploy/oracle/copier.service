@@ -1,0 +1,14 @@
+[Unit]
+Description=GlobalBulls to Alpaca paper copier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

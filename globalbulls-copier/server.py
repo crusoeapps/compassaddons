@@ -36,6 +36,7 @@ DOLLARS = float(os.environ.get("DOLLARS_PER_TRADE", "1000"))
 MAX_POS = int(os.environ.get("MAX_OPEN_POSITIONS", "5"))
 DRY_RUN = os.environ.get("DRY_RUN", "1") != "0"      # default: log only, place nothing
 PORT = int(os.environ.get("PORT", "8080"))
+HOST = os.environ.get("BIND", "0.0.0.0")   # set BIND=127.0.0.1 when behind a reverse proxy
 TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
 if not TOKEN:
     TOKEN = secrets.token_urlsafe(12)
@@ -272,7 +273,7 @@ def main():
     print(f"Mode: {'DRY RUN (no orders)' if DRY_RUN else 'PAPER TRADING (orders ON)'} | ${DOLLARS:.0f}/trade | max {MAX_POS} positions")
     print(f"Dashboard: http://localhost:{PORT}/?token={TOKEN}")
     print(f"MacroDroid URL: http://<this-computer-IP>:{PORT}/signal?token={TOKEN}")
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    ThreadingHTTPServer((HOST, PORT), H).serve_forever()
 
 
 if __name__ == "__main__":
