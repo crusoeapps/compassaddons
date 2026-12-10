@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GlobalBulls Copier</title>
+<style>
+:root{--bg:#0f1419;--card:#18202a;--line:#263241;--tx:#e6edf3;--mut:#8b9bb0;--up:#2ea043;--dn:#f85149;--amb:#d29922;--blu:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,sans-serif;padding:16px;max-width:1100px;margin:auto}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:18px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:20px 0 8px}
+.badge{padding:3px 10px;border-radius:99px;font-weight:600;font-size:12px}
+.paper{background:#1f6feb33;color:var(--blu)}.dry{background:#d2992233;color:var(--amb)}.paused{background:#f8514933;color:var(--dn)}
+button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.tile .l{color:var(--mut);font-size:12px}.tile .v{font-size:22px;font-weight:650;margin-top:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:auto}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mut);font-weight:500;font-size:12px}tr:last-child td{border:0}td.wrap{white-space:normal;min-width:220px}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.st{font-weight:600}.st.ordered{color:var(--up)}.st.dry_run{color:var(--amb)}.st.error{color:var(--dn)}.st.skipped,.st.ignored{color:var(--mut)}
+#err{background:#f8514926;border:1px solid var(--dn);border-radius:8px;padding:10px;margin-bottom:12px;display:none}
+.empty{padding:16px;color:var(--mut)}
+</style></head><body>
+<header><h1>GlobalBulls → Alpaca copier</h1>
+<div><span id="mode" class="badge"></span> <button id="pause">Pause / resume</button></div></header>
+<div id="err"></div>
+<div class="tiles" id="tiles"></div>
+<h2>Open positions</h2><div class="card" id="pos"></div>
+<h2>Signals received from the phone</h2><div class="card" id="sig"></div>
+<h2>Recent Alpaca orders</h2><div class="card" id="ord"></div>
+<p class="mut" id="foot"></p>
+<script>
+const q=new URLSearchParams(location.search);
+if(q.get('token'))localStorage.tok=q.get('token');
+const tok=localStorage.tok||prompt('Paste your WEBHOOK_TOKEN')||'';localStorage.tok=tok;
+const $=id=>document.getElementById(id);
+const money=n=>(n<0?'-':'')+'$'+Math.abs(+n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const cls=n=>n>0?'up':n<0?'dn':'';
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ago=t=>{const s=Math.max(0,Date.now()/1000-t);return s<90?Math.round(s)+'s ago':s<5400?Math.round(s/60)+'m ago':s<172800?Math.round(s/3600)+'h ago':Math.round(s/86400)+'d ago'};
+function table(head,rows){return rows.length?'<table><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.join('')+'</table>':'<div class="empty">Nothing yet.</div>'}
+async function load(){
+  let s;try{const r=await fetch('/api/state?token='+encodeURIComponent(tok));if(r.status==401){localStorage.removeItem('tok');$('err').style.display='block';$('err').textContent='Bad token. Reload and paste WEBHOOK_TOKEN from .env.';return}s=await r.json()}
+  catch(e){$('err').style.display='block';$('err').textContent='Server not reachable.';return}
+  const st=s.settings;
+  $('mode').className='badge '+(st.paused?'paused':st.dry_run?'dry':'paper');
+  $('mode').textContent=st.paused?'PAUSED':st.dry_run?'DRY RUN – no orders placed':'PAPER TRADING – live orders';
+  $('err').style.display=s.errors.length?'block':'none';$('err').textContent=s.errors.join(' | ');
+  const a=s.account,pos=s.positions||[];
+  const day=a?+a.equity-+a.last_equity:0,unreal=pos.reduce((t,p)=>t+ +p.unrealized_pl,0);
+  const sg=s.signals,ord=sg.filter(x=>x.status=='ordered').length;
+  const tile=(l,v,c='')=>`<div class="tile"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+  $('tiles').innerHTML=tile('Equity',a?money(a.equity):'–')+tile('Cash',a?money(a.cash):'–')+tile('Today',a?money(day):'–',cls(day))+tile('Open P&L',money(unreal),cls(unreal))+tile('Positions',pos.length+' / '+st.max_pos)+tile('Signals / copied',sg.length+' / '+ord)+tile('Per trade',money(st.dollars));
+  $('pos').innerHTML=table(['Symbol','Qty','Avg entry','Price','P&L','P&L %'],pos.map(p=>`<tr><td><b>${esc(p.symbol)}</b></td><td>${esc(p.qty)}</td><td>${money(p.avg_entry_price)}</td><td>${money(p.current_price)}</td><td class="${cls(+p.unrealized_pl)}">${money(p.unrealized_pl)}</td><td class="${cls(+p.unrealized_plpc)}">${(p.unrealized_plpc*100).toFixed(2)}%</td></tr>`));
+  $('sig').innerHTML=table(['When','Status','Parsed','Why / what happened','Original text'],sg.map(x=>{const p=x.parsed;return `<tr><td>${ago(x.ts)}</td><td class="st ${x.status}">${x.status.replace('_',' ')}</td><td>${p.action?`<b>${p.action.toUpperCase()} ${esc(p.symbol)}</b> ${p.sl?'SL '+p.sl:''} ${p.tp?'TP '+p.tp:''}`:'–'}</td><td class="wrap">${esc(x.detail)}</td><td class="wrap mut">${esc(x.text)}</td></tr>`}));
+  $('ord').innerHTML=table(['Symbol','Side','Qty / $','Type','Status','Filled @','Submitted'],(s.orders||[]).map(o=>`<tr><td><b>${esc(o.symbol)}</b></td><td>${esc(o.side)}</td><td>${esc(o.qty||money(o.notional))}</td><td>${esc(o.order_class&&o.order_class!='simple'?o.order_class:o.type)}</td><td>${esc(o.status)}</td><td>${o.filled_avg_price?money(o.filled_avg_price):'–'}</td><td class="mut">${new Date(o.submitted_at).toLocaleString()}</td></tr>`));
+  $('foot').textContent='Updated '+new Date().toLocaleTimeString()+' · refreshes every 10s · paper account only';
+}
+$('pause').onclick=async()=>{await fetch('/api/pause?token='+encodeURIComponent(tok),{method:'POST'});load()};
+load();setInterval(load,10000);
+</script></body></html>
