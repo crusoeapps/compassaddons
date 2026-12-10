@@ -22,7 +22,7 @@ th{color:var(--mut);font-weight:500;font-size:12px}tr:last-child td{border:0}td.
 .empty{padding:16px;color:var(--mut)}
 </style></head><body>
 <header><h1>GlobalBulls → Alpaca copier</h1>
-<div><span id="mode" class="badge"></span> <button id="pause">Pause / resume</button></div></header>
+<div><span id="mode" class="badge"></span> <button id="copy">Copy snapshot</button> <button id="pause">Pause / resume</button></div></header>
 <div id="err"></div>
 <div class="tiles" id="tiles"></div>
 <h2>Open positions</h2><div class="card" id="pos"></div>
@@ -42,6 +42,9 @@ function table(head,rows){return rows.length?'<table><tr>'+head.map(h=>'<th>'+h+
 async function load(){
   let s;try{const r=await fetch('/api/state?token='+encodeURIComponent(tok));if(r.status==401){localStorage.removeItem('tok');$('err').style.display='block';$('err').textContent='Bad token. Reload and paste WEBHOOK_TOKEN from .env.';return}s=await r.json()}
   catch(e){$('err').style.display='block';$('err').textContent='Server not reachable.';return}
+  window.lastState=s;render(s);
+}
+function render(s){
   const st=s.settings;
   $('mode').className='badge '+(st.paused?'paused':st.dry_run?'dry':'paper');
   $('mode').textContent=st.paused?'PAUSED':st.dry_run?'DRY RUN – no orders placed':'PAPER TRADING – live orders';
@@ -56,6 +59,7 @@ async function load(){
   $('ord').innerHTML=table(['Symbol','Side','Qty / $','Type','Status','Filled @','Submitted'],(s.orders||[]).map(o=>`<tr><td><b>${esc(o.symbol)}</b></td><td>${esc(o.side)}</td><td>${esc(o.qty||money(o.notional))}</td><td>${esc(o.order_class&&o.order_class!='simple'?o.order_class:o.type)}</td><td>${esc(o.status)}</td><td>${o.filled_avg_price?money(o.filled_avg_price):'–'}</td><td class="mut">${new Date(o.submitted_at).toLocaleString()}</td></tr>`));
   $('foot').textContent='Updated '+new Date().toLocaleTimeString()+' · refreshes every 10s · paper account only';
 }
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify({...window.lastState,taken:Date.now()}));$('copy').textContent='Copied!'}catch(e){$('copy').textContent='Copy failed'}setTimeout(()=>$('copy').textContent='Copy snapshot',1500)};
 $('pause').onclick=async()=>{await fetch('/api/pause?token='+encodeURIComponent(tok),{method:'POST'});load()};
 load();setInterval(load,10000);
 </script></body></html>
