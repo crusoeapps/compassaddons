@@ -531,6 +531,7 @@ $(document).ready(function() {
     }
     #dash .rc-elem-pill.complete { background: #dcfce7; color: #15803d; }
     #dash .rc-elem-pill.error    { background: #fee2e2; color: #991b1b; }
+    #dash .rc-elem-pill + .rc-elem-pill { margin-left: 4px; }
 
     #dash .rc-activity-body { display: none; padding: 0 14px 12px 26px; }
     #dash .rc-activity.open .rc-activity-body { display: block; }
@@ -1087,7 +1088,7 @@ $(document).ready(function() {
         .text(actName).click(function(e) { e.stopPropagation() }).appendTo(actNameEl)
       $('<span>').addClass('rc-act-subject').text(' — ' + subjectName).appendTo(actNameEl)
       var katsDiv  = $('<div>').addClass('rc-kats').appendTo(actHdr)
-      var elemDiv  = $('<div>').appendTo(actHdr)
+      var elemDiv  = $('<div>').css('display', 'flex').appendTo(actHdr)
 
       var actBody  = $('<div>').addClass('rc-activity-body').appendTo(actDiv)
       var summaryCols = $('<div>').addClass('rc-summary-cols').appendTo(actBody)
@@ -1430,6 +1431,10 @@ $(document).ready(function() {
         // only compared with the task it is for (see matchReportLine).
         var taskIndex = buildTaskIndex(taskData, cycleId)
 
+        // Excellence / Endeavour award lines: red if any student's value is
+        // blank or the word "None", green otherwise (grey if no such line).
+        var awardState = { Excellence: { seen: 0, bad: 0 }, Endeavour: { seen: 0, bad: 0 } }
+
         $.each(results.d.entities, function() {
           var studentName = this.name
           var studentId   = this.id // numeric id — same space as Learning Task userId (per Andrew's loadGPA)
@@ -1445,8 +1450,15 @@ $(document).ready(function() {
             if (fieldName === 'Classes Attended' || fieldName === 'Classes Not Present') return
 
             // ── Missing field check (existing) ──
-            if (!this.value || (itemName == "Award" && this.value == "None")) {
-              var key = `${fieldName} missing`
+            var awardText = fieldName + ' ' + itemName
+            var awardKind = /award/i.test(awardText) ? (/excellence/i.test(awardText) ? 'Excellence' : /endeavour/i.test(awardText) ? 'Endeavour' : null) : null
+            var isNone = /^\s*none\s*$/i.test(String(this.value || '')) || /^\s*none\s*$/i.test(displayValue)
+            if (awardKind) {
+              awardState[awardKind].seen++
+              if (!this.value || isNone) awardState[awardKind].bad++
+            }
+            if (!this.value || (itemName == "Award" && isNone) || (awardKind && isNone)) {
+              var key = isNone ? `${fieldName}: 'None' used — choose Yes or No` : `${fieldName} missing`
               semGroup.add(key, studentName, 'error')
               elemPill.removeClass('complete').addClass('error').text('Incomplete')
               markSeverity('error')
@@ -1509,6 +1521,15 @@ $(document).ready(function() {
               markSeverity('warning')
             })
           }
+        })
+
+        $.each(awardState, function(kind, st) {
+          if (!st.seen) return
+          var bad = st.bad > 0
+          $('<div>').addClass('rc-elem-pill ' + (bad ? 'error' : 'complete'))
+            .text(kind + ' Award')
+            .attr('title', bad ? st.bad + ' student' + (st.bad !== 1 ? 's' : '') + ' with a blank or "None" ' + kind + ' value' : 'All ' + kind + ' values entered')
+            .appendTo(elemDiv)
         })
       }
 
