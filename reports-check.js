@@ -531,6 +531,7 @@ $(document).ready(function() {
     }
     #dash .rc-elem-pill.complete { background: #dcfce7; color: #15803d; }
     #dash .rc-elem-pill.error    { background: #fee2e2; color: #991b1b; }
+    #dash .rc-elem-pill.warning  { background: #fef3c7; color: #92400e; }
     #dash .rc-elem-pill + .rc-elem-pill { margin-left: 4px; }
 
     #dash .rc-activity-body { display: none; padding: 0 14px 12px 26px; }
@@ -1433,7 +1434,7 @@ $(document).ready(function() {
 
         // Excellence / Endeavour award lines: red if any student's value is
         // blank or the word "None", green otherwise (grey if no such line).
-        var awardState = { Excellence: { seen: 0, bad: 0 }, Endeavour: { seen: 0, bad: 0 } }
+        var awardState = { Excellence: { seen: 0, bad: 0, none: 0 }, Endeavour: { seen: 0, bad: 0, none: 0 } }
 
         $.each(results.d.entities, function() {
           var studentName = this.name
@@ -1456,6 +1457,7 @@ $(document).ready(function() {
             if (awardKind) {
               awardState[awardKind].seen++
               if (!this.value || isNone) awardState[awardKind].bad++
+              if (isNone) awardState[awardKind].none++
             }
             if (!this.value || (itemName == "Award" && isNone) || (awardKind && isNone)) {
               var key = isNone ? `${fieldName}: 'None' used — choose Yes or No` : `${fieldName} missing`
@@ -1523,13 +1525,14 @@ $(document).ready(function() {
           }
         })
 
+        // Red: 'None' used. Yellow: left blank. Green: every student filled.
         $.each(awardState, function(kind, st) {
           if (!st.seen) return
-          var bad = st.bad > 0
-          $('<div>').addClass('rc-elem-pill ' + (bad ? 'error' : 'complete'))
-            .text(kind + ' Award')
-            .attr('title', bad ? st.bad + ' student' + (st.bad !== 1 ? 's' : '') + ' with a blank or "None" ' + kind + ' value' : 'All ' + kind + ' values entered')
-            .appendTo(elemDiv)
+          var cls = st.none > 0 ? 'error' : st.bad > 0 ? 'warning' : 'complete'
+          var tip = st.none > 0 ? st.none + ' student' + (st.none !== 1 ? 's' : '') + ' with "None" for ' + kind
+            : st.bad > 0 ? st.bad + ' student' + (st.bad !== 1 ? 's' : '') + ' with ' + kind + ' not filled in'
+            : 'All ' + kind + ' values entered'
+          $('<div>').addClass('rc-elem-pill ' + cls).text(kind + ' Award').attr('title', tip).appendTo(elemDiv)
         })
       }
 
