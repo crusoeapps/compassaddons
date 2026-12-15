@@ -35,6 +35,21 @@
 // shown in the load summary and the copyable CSV. Date/year-level field names
 // are unverified (TODO #6).
 //
+// SPEED: loading is designed to be as fast as Compass allows.
+//   - Only English and Maths classes are discovered (ONLY_EN_MA; set false to
+//     pull every class again). The class list (activity ids and codes, no
+//     people) is cached in localStorage for 60 min and discovery is prefetched
+//     at launch.
+//   - Rosters, PAT/NAPLAN results are fetched once per batch of unique students
+//     (USER_CHUNK), not once per class; a refused batch is split and retried.
+//   - Up to 8 requests run at once, halving on HTTP 429/5xx.
+//   - The dashboard renders progressively (about every 300 ms) and updates in
+//     place, keeping filters, the selected student and the open panel.
+//   - Fetched data is kept IN MEMORY ONLY (never in browser storage). Changing
+//     the PAT/NAPLAN dropdown, or reopening the overlay, makes no Compass calls;
+//     "Load from Compass" forces a fresh pull.
+//   - Timings and request counts (numbers only) appear in the load summary.
+//
 // NAMES: student names are read automatically from the enrolment rows and the
 // result-line rows and merged per student (see extractName / mergeStudent).
 // The candidate name field names are unverified (TODO #5) -- run "Check data
@@ -83,20 +98,39 @@
   function warn() { console.warn.apply(console, ['[LNDashLive]'].concat([].slice.call(arguments))); }
   function err()  { console.error.apply(console, ['[LNDashLive]'].concat([].slice.call(arguments))); }
 
-  var MAX_CONCURRENT = 4;
+  var ONLY_EN_MA = true;          // discover only English/Maths classes (Years 7-10)
+  var MAX_CONCURRENT_START = 8;   // parallel Compass requests; halves on HTTP 429/5xx
+  var MIN_CONCURRENT = 2;
+  var USER_CHUNK = 150;           // unique students per roster / results request
+  var MIN_SPLIT = 25;             // a refused batch is split in halves down to this size
+  var CLASS_CACHE_MS = 60 * 60 * 1000;
+  var maxConcurrent = MAX_CONCURRENT_START;
+  var okStreak = 0;
   var queue = [];
   var runningCount = 0;
-  function queueTask(fn) {
+
+  // Timings and request counts only -- never names or values.
+  var metrics = { calls: {}, phases: {}, marks: {} };
+  function resetMetrics() { metrics = { calls: {}, phases: {}, marks: {} }; }
+  function countCall(url) { var n = String(url).split('?')[0].split('/').pop(); metrics.calls[n] = (metrics.calls[n] || 0) + 1; }
+  function phaseStart(n) { metrics.marks[n] = Date.now(); }
+  function phaseEnd(n) { if (metrics.marks[n]) metrics.phases[n] = Date.now() - metrics.marks[n]; }
+
+  function queueTask(fn, front) {
     return new Promise(function (resolve, reject) {
-      queue.push(function (done) {
+      var job = function (done) {
         fn().then(function (r) { resolve(r); done(); })
             .catch(function (e) { reject(e); done(); });
-      });
+      };
+      if (front) queue.unshift(job); else queue.push(job);
       runNext();
     });
   }
   function runNext() {
-    if (runningCount >= MAX_CONCURRENT || queue.length === 0) return;
+    while (runningCount < maxConcurrent && queue.length > 0) startNext();
+  }
+  function startNext() {
+    if (runningCount >= maxConcurrent || queue.length === 0) return;
     runningCount++;
     var fn = queue.shift();
     fn(function () { runningCount--; runNext(); });
@@ -106,9 +140,14 @@
     var attempt = 0;
     function tryOnce() {
       attempt++;
-      return fn().catch(function (e) {
+      return fn().then(function (r) {
+        if (maxConcurrent < MAX_CONCURRENT_START && ++okStreak >= 10) { okStreak = 0; maxConcurrent++; }   // creep back up
+        return r;
+      }).catch(function (e) {
         if (attempt >= maxAttempts) { err(label, 'failed after', attempt, 'attempts'); throw e; }
-        var delay = 300 * Math.pow(2, attempt - 1);
+        var pushback = e && (e.status === 429 || e.status >= 500);
+        if (pushback) { okStreak = 0; maxConcurrent = Math.max(MIN_CONCURRENT, Math.ceil(maxConcurrent / 2)); }   // ease off Compass
+        var delay = (pushback ? 1000 : 300) * Math.pow(2, attempt - 1);
         warn(label, 'retry', attempt, 'in', delay, 'ms');
         return new Promise(function (res) { setTimeout(res, delay); }).then(tryOnce);
       });
@@ -116,11 +155,12 @@
     return tryOnce();
   }
   function postJson(url, payload) {
+    countCall(url);
     return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status + ' on ' + url); return r.json(); });
+    }).then(function (r) { if (!r.ok) { var he = new Error('HTTP ' + r.status + ' on ' + url); he.status = r.status; throw he; } return r.json(); });
   }
 
   var SUBJECT_PATTERNS = {
@@ -155,17 +195,17 @@
   function getEnrolments(activityId) {
     return withRetry(function () { return postJson('/Services/Activity.svc/GetEnrolmentsByActivityId', { activityId: activityId, page: 1, start: 0, limit: 100 }); }, 'GetEnrolmentsByActivityId[' + activityId + ']');
   }
-  function getUserResultLines(userIds) {
+  function getUserResultLines(userIds, attempts) {
     return withRetry(function () {
       return postJson('/Services/Reports.svc/GetUserResultLinesByUserIds?sessionstate=readonly&_dc=' + Date.now(),
         { userIds: userIds, includeAllUsers: false, page: 1, start: 0, limit: userIds.length });
-    }, 'GetUserResultLinesByUserIds');
+    }, 'GetUserResultLinesByUserIds', attempts);
   }
-  function getCyclesByCycleIds(cycleIds, userIds) {
+  function getCyclesByCycleIds(cycleIds, userIds, attempts) {
     return withRetry(function () {
       return postJson('/Services/Cycle.svc/GetCyclesByCycleIds?sessionstate=readonly&_dc=' + Date.now(),
         { cycleIds: cycleIds, userIds: userIds, includeAllUsers: false, page: 1, start: 0, limit: userIds.length });
-    }, 'GetCyclesByCycleIds');
+    }, 'GetCyclesByCycleIds', attempts);
   }
 
   // STEP 1: discover the whole school's classes, walking staff like Reports Check.
@@ -195,6 +235,10 @@
       return Promise.all(jobs).then(function () {
         var classes = Object.values(classesByActivityId);
         log('Discovered', classes.length, 'unique classes school-wide.');
+        if (ONLY_EN_MA) {
+          classes = classes.filter(function (c) { return classifySubject(c.activityCode); });
+          log('Kept', classes.length, 'English/Maths classes.');
+        }
         return classes;
       });
     });
@@ -244,82 +288,168 @@
     if (!cur.yr && info.yr) cur.yr = info.yr;
   }
 
-  // STEP 2: for each class, roster + PAT/NAPLAN + TJ.
-  function pullEverything(classes, patNaplanCycleIds, tjCycleId, progressCb) {
+  // ---------------------------------------------------------------------------
+  // Class list cache. Stores ONLY activity ids, class codes and report entity ids
+  // (no students, no staff) in localStorage for CLASS_CACHE_MS. Everything about
+  // students stays in memory.
+  // ---------------------------------------------------------------------------
+  var prefetch = null;
+  function readClassCache(tj) {
+    try {
+      var c = JSON.parse(localStorage.getItem('lndash-classes') || 'null');
+      if (c && c.tj === String(tj) && c.f === ONLY_EN_MA && Date.now() - c.t < CLASS_CACHE_MS && c.classes && c.classes.length) return c.classes;
+    } catch (e) {}
+    return null;
+  }
+  function writeClassCache(tj, classes) {
+    try {
+      localStorage.setItem('lndash-classes', JSON.stringify({
+        tj: String(tj), f: ONLY_EN_MA, t: Date.now(),
+        classes: classes.map(function (c) { return { activityId: c.activityId, activityCode: c.activityCode, entityId: c.entityId }; })
+      }));
+    } catch (e) {}
+  }
+  function discoverAndCache(tj) {
+    return discoverAllClasses(tj).then(function (classes) { writeClassCache(tj, classes); return classes; });
+  }
+  function getClasses(tj, force) {
+    if (!force) {
+      if (prefetch && prefetch.tj === String(tj)) {
+        var pf = prefetch; prefetch = null;
+        return pf.promise.catch(function () { return discoverAndCache(tj); });
+      }
+      var cached = readClassCache(tj);
+      if (cached) return Promise.resolve(cached);
+    }
+    return discoverAndCache(tj);
+  }
+
+  // ---------------------------------------------------------------------------
+  // STEP 2: fetch. Enrolments per class, then rosters + PAT/NAPLAN once per batch
+  // of unique students (a refused batch is split and retried), with teacher
+  // judgements fetched alongside. Raw responses are kept (in memory) so the
+  // result can be derived again, e.g. when the PAT/NAPLAN mode changes, with no
+  // network calls.
+  // ---------------------------------------------------------------------------
+  function pad3(n) { return ('000' + n).slice(-3); }
+  function byKey(list) { return list.slice().sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; }); }
+  function chunkedCall(callFn, ids, key, onOk, onFail) {
+    return queueTask(function () { return callFn(ids, ids.length > MIN_SPLIT ? 1 : 3); }, true).then(function (resp) { onOk(resp, key); }, function (e) {
+      if (ids.length > MIN_SPLIT) {
+        var h = Math.ceil(ids.length / 2);
+        return Promise.all([chunkedCall(callFn, ids.slice(0, h), key + '0', onOk, onFail),
+                            chunkedCall(callFn, ids.slice(h), key + '1', onOk, onFail)]);
+      }
+      onFail(e);
+    });
+  }
+
+  function fetchAll(c, force, onProgress, statusCb) {
+    var patIds = c.patNaplanCycleIds;
+    var raw = { key: c.tjCycleId + '|' + patIds.join(','), classes: [], enrolRows: [], lineResps: [], cycleResps: [],
+                tjByClass: [], failures: [], complete: false, loadedAt: 0, metrics: null };
+    maxConcurrent = MAX_CONCURRENT_START;
+    if (prefetch && prefetch.tj === String(c.tjCycleId)) { metrics.phases = {}; metrics.marks = {}; }   // keep the prefetch's request counts
+    else resetMetrics();
+    phaseStart('total');
+    phaseStart('discovery');
+    function progressed() { if (onProgress) onProgress(raw); }
+    return getClasses(c.tjCycleId, force).then(function (classes) {
+      phaseEnd('discovery');
+      raw.classes = classes;
+      if (statusCb) statusCb(0, classes.length);
+      var seen = {}, pending = [], chunkNo = 0, chunkJobs = [], done = 0;
+      function launchChunk(ids) {
+        var k = pad3(chunkNo++);
+        if (!metrics.marks.results) phaseStart('results');
+        chunkJobs.push(chunkedCall(getUserResultLines, ids, k,
+          function (resp, key) { raw.lineResps.push({ k: key, resp: resp }); progressed(); },
+          function (e) { raw.failures.push({ type: 'roster', activityCode: '(student batch)', error: e }); }));
+        if (patIds.length) {
+          chunkJobs.push(chunkedCall(function (u, att) { return getCyclesByCycleIds(patIds, u, att); }, ids, k,
+            function (resp, key) { raw.cycleResps.push({ k: key, resp: resp }); progressed(); },
+            function (e) { raw.failures.push({ type: 'pat_naplan', activityCode: '(student batch)', error: e }); }));
+        }
+      }
+      function flush(final) {
+        while (pending.length >= USER_CHUNK || (final && pending.length)) launchChunk(pending.splice(0, USER_CHUNK));
+      }
+
+      phaseStart('enrolments');
+      var enrolJobs = classes.map(function (cls) {
+        return queueTask(function () { return getEnrolments(cls.activityId); }).then(function (resp) {
+          (resp.d || []).forEach(function (row) {
+            raw.enrolRows.push(row);
+            if (row.uid !== undefined && row.uid !== null && !seen[row.uid]) { seen[row.uid] = true; pending.push(row.uid); }
+          });
+          flush(false);
+        }).catch(function (e) {
+          raw.failures.push({ type: 'enrolments', activityCode: cls.activityCode, error: e });
+        }).then(function () { done++; if (statusCb) statusCb(done, classes.length); });
+      });
+
+      phaseStart('tj');
+      var tjJobs = classes.map(function (cls, i) {
+        if (!classifySubject(cls.activityCode)) return Promise.resolve();
+        return queueTask(function () { return getReportReviewerBlob(cls.entityId, c.tjCycleId); }).then(function (resp) {
+          raw.tjByClass[i] = resp; progressed();
+        }).catch(function (e) { raw.failures.push({ type: 'tj', activityCode: cls.activityCode, error: e }); });
+      });
+
+      return Promise.all(enrolJobs).then(function () {
+        phaseEnd('enrolments');
+        flush(true);
+        return Promise.all(chunkJobs);
+      }).then(function () {
+        phaseEnd('results');
+        return Promise.all(tjJobs);
+      }).then(function () {
+        phaseEnd('tj');
+        phaseEnd('total');
+        raw.complete = true;
+        raw.loadedAt = Date.now();
+        raw.metrics = JSON.parse(JSON.stringify({ calls: metrics.calls, phases: metrics.phases }));
+        log('Pull complete:', raw.failures.length, 'failures.');
+        if (raw.failures.length) warn('Failures:', raw.failures);
+        return raw;
+      });
+    });
+  }
+
+  // Build roster + PAT/NAPLAN + TJ results from the raw responses. Pure: no network.
+  function deriveResult(raw, patNaplanCycleIds) {
     var allStudentsById = {};
     var resultLineIds = {};   // only students confirmed by a result line become roster rows
     var patNaplanResults = {};
     var tjResults = {};
-    var failures = [];
-    var done = 0;
-
-    var jobs = classes.map(function (cls) {
-      return queueTask(function () {
-        return getEnrolments(cls.activityId)
-          .then(function (enrolResp) {
-            var enrolRows = enrolResp.d || [];
-            var uids = enrolRows.map(function (s) { return s.uid; });
-            if (!uids.length) return;
-            enrolRows.forEach(function (row) {
-              var nm = extractName(row);
-              if (nm) mergeStudent(allStudentsById, row.uid, nm);
-            });
-
-            var subPromises = [];
-
-            subPromises.push(
-              getUserResultLines(uids).then(function (resp) {
-                var rows = (resp.d && resp.d.data) || resp.d || [];
-                rows.forEach(function (s) {
-                  var nm = extractName(s) || {};
-                  resultLineIds[s.id] = true;
-                  if (patMode === 'recent' && !patNaplanCycleIds.length) parseResultLineScores(s, patNaplanResults);
-                  mergeStudent(allStudentsById, s.id, {
-                    name: nm.name, rank: nm.rank || 0, first: nm.first, last: nm.last,
-                    form: s.formGroup,
-                    yr: parseInt((s.yearLevelName || '').replace(/\D/g, '')) || null
-                  });
-                });
-              }).catch(function (e) { failures.push({ type: 'roster', activityCode: cls.activityCode, error: e }); })
-            );
-
-            if (patNaplanCycleIds.length) {
-              subPromises.push(
-                getCyclesByCycleIds(patNaplanCycleIds, uids).then(function (resp) {
-                  parseCyclesResponse(resp, patNaplanResults);
-                }).catch(function (e) { failures.push({ type: 'pat_naplan', activityCode: cls.activityCode, error: e }); })
-              );
-            }
-
-            if (classifySubject(cls.activityCode)) {
-              subPromises.push(
-                getReportReviewerBlob(cls.entityId, tjCycleId).then(function (resp) {
-                  parseReportBlob(resp, tjResults);
-                }).catch(function (e) { failures.push({ type: 'tj', activityCode: cls.activityCode, error: e }); })
-              );
-            }
-
-            return Promise.all(subPromises);
-          })
-          .catch(function (e) { failures.push({ type: 'enrolments', activityCode: cls.activityCode, error: e }); })
-          .then(function () {
-            done++;
-            if (progressCb) progressCb(done, classes.length);
-          });
+    raw.enrolRows.forEach(function (row) {
+      var nm = extractName(row);
+      if (nm) mergeStudent(allStudentsById, row.uid, nm);
+    });
+    byKey(raw.lineResps).forEach(function (item) {
+      var resp = item.resp;
+      var rows = (resp.d && resp.d.data) || resp.d || [];
+      rows.forEach(function (s) {
+        var nm = extractName(s) || {};
+        resultLineIds[s.id] = true;
+        if (patMode === 'recent' && !patNaplanCycleIds.length) parseResultLineScores(s, patNaplanResults);
+        mergeStudent(allStudentsById, s.id, {
+          name: nm.name, rank: nm.rank || 0, first: nm.first, last: nm.last,
+          form: s.formGroup,
+          yr: parseInt((s.yearLevelName || '').replace(/\D/g, '')) || null
+        });
       });
     });
-
-    return Promise.all(jobs).then(function () {
-      log('Pull complete:', Object.keys(allStudentsById).length, 'students,', failures.length, 'failures.');
-      if (failures.length) warn('Failures:', failures);
-      var roster = Object.keys(allStudentsById).filter(function (id) { return resultLineIds[id]; })
-        .map(function (id) { return allStudentsById[id]; });
-      var namesMissing = 0;
-      roster.forEach(function (st) {
-        if (!st.name) { st.name = 'Student ' + st.id; namesMissing++; }
-      });
-      return { roster: roster, namesMissing: namesMissing, patNaplanResults: patNaplanResults, tjResults: tjResults, failures: failures };
+    byKey(raw.cycleResps).forEach(function (item) { parseCyclesResponse(item.resp, patNaplanResults); });
+    raw.tjByClass.forEach(function (resp) { if (resp) parseReportBlob(resp, tjResults); });
+    var roster = Object.keys(allStudentsById).filter(function (id) { return resultLineIds[id]; })
+      .map(function (id) { return allStudentsById[id]; });
+    var namesMissing = 0;
+    roster.forEach(function (st) {
+      if (!st.name) { st.name = 'Student ' + st.id; namesMissing++; }
     });
+    return { roster: roster, namesMissing: namesMissing, patNaplanResults: patNaplanResults, tjResults: tjResults,
+             failures: raw.failures, metrics: raw.metrics };
   }
 
   // TODO(unverified) #1: response shape (d.cycles[].measures[].cycleMeasureId/name,
@@ -527,9 +657,41 @@
     var inject = "try{localStorage.removeItem('lnd_students2');}catch(e){}\n" + 'var STUDENTS = ' + json + ';';
     var replaced = html.replace(/var\s+STUDENTS\s*=\s*\[[\s\S]*?\];/, function () { return inject; });
     if (replaced === html) { err('Layout injection failed -- STUDENTS declaration not found in template.'); return; }
-    document.getElementById('lndash-frame').srcdoc = replaced;
+    var frame = document.getElementById('lndash-frame');
+    frameReady = false;
+    frame.onload = function () { frameReady = true; };
+    frame.srcdoc = replaced;
     log('Rendered with', studentsArray.length, 'students.');
   }
+  // After the first render, later updates swap the data in place so filters, the
+  // selected student, the open panel and the scroll position all survive.
+  var frameReady = false;
+  function updateFrameInPlace(arr) {
+    try {
+      var w = document.getElementById('lndash-frame').contentWindow;
+      if (!w || typeof w.renderData !== 'function' || typeof w.initFilters !== 'function') return false;
+      w.STUDENTS = arr;
+      w.initFilters();
+      w.renderData();
+      var active = w.document.querySelector('.tab-panel.active');
+      var tab = active ? active.id : '';
+      if (tab === 'tab-growth' && typeof w.renderGrowth === 'function') w.renderGrowth();
+      if (tab === 'tab-charts' && typeof w.renderCharts === 'function') w.renderCharts();
+      var sel = w.selId;
+      if (sel !== null && sel !== undefined && arr.some(function (st) { return st.id === sel; })) { w.selId = null; w.selStu(sel); }
+      return true;
+    } catch (e) { return false; }
+  }
+  function renderDashboardSmart(arr) {
+    if (frameReady && updateFrameInPlace(arr)) return;
+    renderDashboard(arr);
+  }
+  var renderTimer = null, lastRender = 0;
+  function scheduleRender(fn) {   // at most one progressive render every ~300 ms
+    if (renderTimer) return;
+    renderTimer = setTimeout(function () { renderTimer = null; lastRender = Date.now(); fn(); }, Math.max(0, 300 - (Date.now() - lastRender)));
+  }
+  function cancelRender() { if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; } }
 
   // ---------------------------------------------------------------------------
   // UI: overlay with a "Load from Compass" bar. Cycle IDs are remembered in
@@ -561,6 +723,7 @@
       '<div style="height:44px;background:#0F2847;display:flex;align-items:center;gap:10px;padding:0 14px;flex-shrink:0;">' +
         '<span style="color:#fff;font-weight:600;font-size:13px;">L&amp;N Dashboard — Live from Compass (draft)</span>' +
         '<span id="lndash-status" style="color:#9fb4d0;font-size:12px;"></span>' +
+        '<span id="lndash-age" style="color:#9fb4d0;font-size:12px;"></span>' +
         '<span style="flex:1"></span>' +
         '<button id="lndash-close" style="' + BTN + 'background:#374151;color:#fff;">Close</button>' +
       '</div>' +
@@ -582,7 +745,7 @@
     document.getElementById('lndash-pat').value = saved.pat || '';
     document.getElementById('lndash-patmode').value = saved.mode === 'recent' ? 'recent' : 'all';
     document.getElementById('lndash-close').onclick = function () { overlay.style.display = 'none'; };
-    document.getElementById('lndash-load').onclick = runFullPull;
+    document.getElementById('lndash-load').onclick = function () { runFullPull(true); };   // explicit load = fresh pull
     document.getElementById('lndash-patmode').onchange = function () { if (!pulling) runFullPull(); };
     document.getElementById('lndash-shape').onclick = runShapeCheck;
     return overlay;
@@ -712,7 +875,34 @@
   // TODO(unverified) #4: no endpoint found yet that lists PAT/NAPLAN cycles, so
   // cycle IDs are typed into the overlay bar (remembered between runs).
   var pulling = false;
-  function runFullPull() {
+  // Raw fetched data for the current cycle selection. IN MEMORY ONLY.
+  var cache = null;
+  var lastLoadedAt = 0;
+  function updateAge() {
+    var el = document.getElementById('lndash-age');
+    if (!el) return;
+    if (!lastLoadedAt) { el.textContent = ''; return; }
+    var m = Math.floor((Date.now() - lastLoadedAt) / 60000);
+    el.textContent = '· loaded ' + (m < 1 ? 'just now' : m + ' min ago');
+  }
+  setInterval(updateAge, 30000);
+
+  function renderFromRaw(raw, c) {
+    var result = deriveResult(raw, c.patNaplanCycleIds);
+    var arr = buildStudentsArray(result.roster, result.patNaplanResults, result.tjResults);
+    renderDashboardSmart(arr);
+    return { arr: arr, result: result };
+  }
+  function finishLoad(raw, c, fromMemory) {
+    var out = renderFromRaw(raw, c);
+    out.result.fromMemory = fromMemory;
+    lastLoadedAt = raw.loadedAt;
+    updateAge();
+    setStatus(out.arr.length + ' students loaded' + (out.result.failures.length ? ' (' + out.result.failures.length + ' errors -- see console)' : ''));
+    showInfo('What loaded from Compass', loadSummary(out.arr, out.result), sourcesCsv(out.arr));
+  }
+
+  function runFullPull(forceRefresh) {
     if (pulling) return;
     var c = readCycleInputs();
     if (!c.tjCycleId) { setStatus('Enter the report cycle ID first.'); return; }
@@ -720,24 +910,38 @@
       if (c.patMode === 'recent') warn('No PAT/NAPLAN cycle IDs entered -- using the most recent scores found in the result lines.');
       else warn('No PAT/NAPLAN cycle IDs entered -- those columns will be empty.');
     }
-
     patMode = c.patMode;
+
+    // Same cycles already in memory (e.g. only the PAT/NAPLAN dropdown changed): no Compass calls.
+    var key = c.tjCycleId + '|' + c.patNaplanCycleIds.join(',');
+    if (!forceRefresh && cache && cache.complete && cache.key === key) { finishLoad(cache, c, true); return; }
+
     pulling = true;
     setBusy(true);
     setStatus('Discovering classes...');
-    discoverAllClasses(c.tjCycleId).then(function (classes) {
-      setStatus('0 / ' + classes.length + ' classes');
-      return pullEverything(classes, c.patNaplanCycleIds, c.tjCycleId, function (done, total) {
-        setStatus(done + ' / ' + total + ' classes');
+    var firstRendered = false;
+    var classesDone = '', studentsSoFar = 0;
+    function progress(raw) {
+      if (!raw.lineResps.length) return;
+      scheduleRender(function () {
+        var out = renderFromRaw(raw, c);
+        studentsSoFar = out.arr.length;
+        if (!firstRendered) { firstRendered = true; metrics.phases.firstRender = Date.now() - metrics.marks.total; }
+        setStatus(studentsSoFar + ' students so far' + (classesDone ? ' (' + classesDone + ' classes)' : '') + '...');
       });
-    }).then(function (result) {
+    }
+    fetchAll(c, !!forceRefresh, progress, function (done, total) {
+      classesDone = done + ' / ' + total;
+      if (!studentsSoFar) setStatus(classesDone + ' classes');
+    }).then(function (raw) {
+      cancelRender();
+      cache = raw;
+      if (!firstRendered && raw.metrics) raw.metrics.phases.firstRender = raw.metrics.phases.total;
       setStatus('Rendering...');
-      var studentsArray = buildStudentsArray(result.roster, result.patNaplanResults, result.tjResults);
-      renderDashboard(studentsArray);
-      setStatus(studentsArray.length + ' students loaded' + (result.failures.length ? ' (' + result.failures.length + ' class errors -- see console)' : ''));
-      showInfo('What loaded from Compass', loadSummary(studentsArray, result), sourcesCsv(studentsArray));
+      finishLoad(raw, c, false);
     }).catch(function (e) {
       err('Full pull failed:', e);
+      cancelRender();
       setStatus('Error -- see console');
     }).then(function () { pulling = false; setBusy(false); });
   }
@@ -774,6 +978,14 @@
       if (keys.length) lines.push(f.label + ' sources: ' + keys.slice(0, 6).map(function (k) { return tally[k] + ' x ' + k; }).join(' | ') + (keys.length > 6 ? ' | +' + (keys.length - 6) + ' more' : ''));
     });
     lines.push('"Copy" below gives every student\'s PAT/NAPLAN source (year level / upload date) as CSV. It contains names: handle accordingly.');
+    if (result.metrics) {
+      var ph = result.metrics.phases, calls = result.metrics.calls;
+      var secs = function (k) { return ph[k] !== undefined ? (ph[k] / 1000).toFixed(1) + 's' : '-'; };
+      lines.push((result.fromMemory ? 'Shown from memory, no Compass calls. Original load: ' : 'Timing: ') +
+        'first render ' + secs('firstRender') + ', discovery ' + secs('discovery') + ', enrolments ' + secs('enrolments') +
+        ', results ' + secs('results') + ', teacher judgements ' + secs('tj') + ', total ' + secs('total'));
+      lines.push('Compass requests: ' + Object.keys(calls).map(function (k) { return k + ' ' + calls[k]; }).join(', '));
+    }
     var found = Object.keys(labels);
     if (found.length) {
       lines.push('PAT/NAPLAN measure names Compass returned (' + found.length + '): ' + found.join(' | '));
@@ -924,6 +1136,14 @@
       setStatus('Shape check failed -- see console');
     }).then(function () { setBusy(false); });
   }
+
+  // Start class discovery before the overlay finishes building, for the cycle used last time.
+  (function startPrefetch() {
+    var saved = loadCycleSettings();
+    if (!saved.tj || readClassCache(saved.tj)) return;
+    prefetch = { tj: String(saved.tj), promise: discoverAndCache(saved.tj) };
+    prefetch.promise.catch(function () {});
+  })();
 
   var overlay = buildOverlay();
   if (FROM_LAUNCHER) { overlay.style.display = 'flex'; maybeAutoLoad(); }
