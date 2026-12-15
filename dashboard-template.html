@@ -1,0 +1,1686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Literacy & Numeracy Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'DM Sans',system-ui,sans-serif;font-size:14px;background:#F1F5F9;color:#0F172A;min-height:100vh;}
+#header{background:#0F2847;color:#fff;padding:0 20px;display:flex;align-items:center;justify-content:space-between;height:48px;position:sticky;top:0;z-index:100;gap:12px;}
+.header-right{display:flex;align-items:center;gap:10px;flex-shrink:0;}
+.sync-badge{font-size:12px;background:rgba(255,255,255,0.1);border-radius:20px;padding:4px 12px;color:#86EFAC;white-space:nowrap;}
+#tab-nav{background:#0F2847;border-bottom:1px solid rgba(255,255,255,0.1);padding:0 20px;display:flex;gap:2px;}
+.tab-btn{color:rgba(255,255,255,0.55);background:none;border:none;padding:8px 14px;font-size:12px;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;transition:all 0.15s;font-family:inherit;}
+.tab-btn:hover{color:#fff;}
+.tab-btn.active{color:#fff;border-bottom-color:#60A5FA;}
+#content{padding:10px 16px;max-width:1600px;margin:0 auto;}
+.tab-panel{display:none;}
+.tab-panel.active{display:block;}
+.filter-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;background:#fff;border-radius:8px;padding:7px 12px;margin-bottom:10px;border:1px solid #E2E8F0;}
+.filter-bar select,.filter-bar input[type=text]{height:30px;border:1px solid #E2E8F0;border-radius:6px;padding:0 10px;font-size:13px;font-family:inherit;color:#0F172A;background:#fff;outline:none;cursor:pointer;}
+.filter-bar select:focus,.filter-bar input[type=text]:focus{border-color:#60A5FA;box-shadow:0 0 0 3px rgba(96,165,250,0.12);}
+.filter-bar input[type=text]{flex:1;min-width:160px;}
+.rag-key{display:flex;gap:6px;align-items:center;margin-left:auto;flex-shrink:0;}
+.rag-key>span:first-child{font-size:11px;color:#94A3B8;}
+.rag-exc{background:#004488;color:#FFFFFF;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;}
+.rag-g{background:#88CCEE;color:#00264D;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;}
+.rag-a{background:#EEDD88;color:#5C4A00;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;}
+.rag-r{background:#FF4000;color:#FFFFFF;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;}
+.rag-b{background:#F1F5F9;color:#475569;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;}
+.rag-u{background:#F1F5F9;color:#64748B;border-radius:4px;padding:2px 7px;font-size:11px;font-weight:500;display:inline-block;white-space:nowrap;font-style:italic;}
+/* Full-cell fill for achievement columns */
+.rc{display:flex;align-items:center;justify-content:center;height:24px;min-height:unset;padding:0 2px;font-size:10px;font-weight:600;white-space:nowrap;box-sizing:border-box;}
+.rc-exc{background:#004488;color:#FFFFFF;}
+.rc-g{background:#88CCEE;color:#00264D;}
+.rc-a{background:#EEDD88;color:#5C4A00;}
+.rc-r{background:#FF4000;color:#FFFFFF;}
+.rc-u{background:#F1F5F9;color:#64748B;font-style:italic;font-size:10px;}
+.rc-n{color:#CBD5E1;font-size:11px;}
+.rc-miss{color:#B45309;font-size:11px;background:#FFFBEB;border:1px dashed #F59E0B;}
+.rc-bad{background:#FEF3C7;color:#92400E;font-size:12px;font-weight:700;border:2px solid #F59E0B;}
+.rag-miss{background:#FFFBEB;color:#B45309;border:1px dashed #F59E0B;border-radius:4px;padding:1px 7px;font-size:12px;display:inline-block;}
+.rag-bad{background:#FEF3C7;color:#92400E;border:2px solid #F59E0B;border-radius:4px;padding:0 6px;font-size:12px;font-weight:700;display:inline-block;}
+.srow:hover .rc-exc{background:#003377;}
+.srow:hover .rc-g{background:#77BBDD;}
+.srow:hover .rc-a{background:#DDCC77;}
+.srow:hover .rc-r{background:#EE3800;}
+.srow.sel .rc-exc{background:#003377;}
+.srow.sel .rc-g{background:#77BBDD;}
+.srow.sel .rc-a{background:#DDCC77;}
+.srow.sel .rc-r{background:#EE3800;}
+/* Full-cell flag boxes */
+.flag-fill-exc{background:#004488;color:#FFFFFF;}
+.flag-fill-g{background:#88CCEE;color:#00264D;}
+.flag-fill-a{background:#EEDD88;color:#5C4A00;}
+.flag-fill-r{background:#FF4000;color:#FFFFFF;}
+.gw-exc{color:#004488;font-size:11px;font-weight:700;white-space:nowrap;}
+.gw-g{color:#1A7AAF;font-size:11px;font-weight:600;white-space:nowrap;}
+.gw-a{color:#8B6914;font-size:11px;font-weight:600;white-space:nowrap;}
+.gw-r{color:#CC2200;font-size:11px;font-weight:600;white-space:nowrap;}
+.cards-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:10px;}
+.metric-card{background:#fff;border-radius:8px;padding:10px 12px;border:1px solid #E2E8F0;}
+.metric-card .lbl{font-size:11px;color:#64748B;margin-bottom:4px;}
+.metric-card .val{font-size:18px;font-weight:600;color:#0F172A;line-height:1.1;}
+.metric-card .sub{font-size:11px;color:#94A3B8;margin-top:3px;}
+.table-wrap{background:#fff;border-radius:10px;border:1px solid #E2E8F0;overflow:hidden;}
+.table-scroll{overflow-x:auto;}
+table{width:100%;border-collapse:collapse;font-size:12px;min-width:600px;}
+table .t-grow{display:none;}
+table.show-growth .t-grow{display:table-cell;}
+table .col-grw{display:none;}
+table.show-growth .col-grw{display:table-cell;}
+thead{background:#F8FAFC;}
+th{font-weight:500;color:#475569;white-space:normal;word-break:break-word;}
+.th-main{font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#94A3B8;font-weight:500;}
+.th-lit{color:#1D4ED8;font-size:12px;font-weight:600;border-bottom:2px solid #BFDBFE !important;}
+.th-num{color:#15803D;font-size:12px;font-weight:600;border-bottom:2px solid #BBF7D0 !important;}
+td,th{padding:0;vertical-align:middle;}
+.t-name{padding:7px 10px;font-weight:500;color:#0F172A;font-size:12px;}
+.t-form{padding:7px 4px;text-align:center;color:#64748B;font-size:11px;}
+.t-ach{text-align:center;padding:0;vertical-align:middle;height:24px;}.t-grow{text-align:center;padding:5px 2px;}
+.t-na{color:#CBD5E1;font-size:10px;}
+.t-bl2{border-left:2px solid #E2E8F0;}
+.t-bl{border-left:1px solid #F1F5F9;}
+/* heatmap toggle */
+table.hm-mode .rc{font-size:0;min-height:28px;}
+table.hm-mode .rc-exc{background:#004488;}
+table.hm-mode .gw-num{display:none;}
+table.hm-mode .t-grow{min-width:22px;}
+.hm-btn{height:28px;padding:0 10px;border-radius:6px;font-size:11px;font-weight:500;cursor:pointer;border:1px solid var(--color-border-secondary);background:var(--color-background-primary);color:var(--color-text-secondary);font-family:var(--font-sans);transition:all 0.15s;white-space:nowrap;}
+.hm-btn.on{background:#0F2847;color:#fff;border-color:#0F2847;}
+.srow{cursor:pointer;border-bottom:1px solid #F8FAFC;transition:background 0.1s;}
+.srow.srow-nas{background:#FFF3EF;}
+.srow.srow-nas:hover td{background:#FFE8E0!important;}
+.srow:hover td{background:#F8FAFC;}
+.srow.sel td{background:#EFF6FF;}
+.row-footer{font-size:11px;color:#94A3B8;padding:7px 12px;border-top:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
+#dpanel{background:#fff;border-radius:10px;border:1px solid #E2E8F0;padding:20px;margin-top:14px;}
+.detail-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px;}
+.avatar{width:42px;height:42px;border-radius:50%;background:#DBEAFE;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#1D4ED8;flex-shrink:0;}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+.dom-lbl{font-size:11px;font-weight:600;letter-spacing:0.05em;margin-bottom:10px;}
+.dom-lbl.lit{color:#1D4ED8;}
+.dom-lbl.num{color:#15803D;}
+.dt{width:100%;border-collapse:collapse;}
+.dt td{padding:8px 0;font-size:13px;border-bottom:1px solid #F8FAFC;}
+.dt td:first-child{color:#64748B;width:170px;}
+.charts-filter{background:#fff;border-radius:10px;padding:10px 14px;margin-bottom:14px;border:1px solid #E2E8F0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.charts-filter label{font-size:12px;color:#64748B;font-weight:500;}
+.charts-filter select{height:34px;border:1px solid #E2E8F0;border-radius:6px;padding:0 10px;font-size:13px;font-family:inherit;color:#0F172A;background:#fff;outline:none;cursor:pointer;}
+.charts-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;}
+.chart-card{background:#fff;border-radius:10px;border:1px solid #E2E8F0;padding:16px 18px;}
+.chart-title{font-size:13px;font-weight:600;color:#0F172A;}
+.chart-sub{font-size:11px;color:#94A3B8;margin-top:2px;margin-bottom:14px;}
+.chart-wrap{position:relative;height:220px;}
+.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+.s-card{background:#fff;border-radius:10px;border:1px solid #E2E8F0;padding:20px;}
+.s-card h2{font-size:14px;font-weight:600;color:#0F172A;margin-bottom:3px;}
+.s-card .desc{font-size:12px;color:#94A3B8;margin-bottom:16px;}
+.fg{margin-bottom:13px;}
+.fg label{display:block;font-size:12px;font-weight:500;color:#475569;margin-bottom:5px;}
+.fg input,.fg select{width:100%;height:36px;border:1px solid #E2E8F0;border-radius:6px;padding:0 10px;font-size:13px;font-family:inherit;color:#0F172A;outline:none;}
+.fg input:focus{border-color:#60A5FA;box-shadow:0 0 0 3px rgba(96,165,250,0.1);}
+.t-row{display:grid;grid-template-columns:90px 1fr 1fr;gap:8px;align-items:center;margin-bottom:8px;font-size:12px;}
+.t-row span{color:#64748B;font-weight:500;}
+.t-row input{height:32px;border:1px solid #E2E8F0;border-radius:6px;padding:0 8px;font-size:12px;font-family:inherit;outline:none;width:100%;}
+.t-row input:focus{border-color:#60A5FA;}
+.t-hdrs{display:grid;grid-template-columns:90px 1fr 1fr;gap:8px;margin-bottom:6px;font-size:11px;color:#CBD5E1;font-weight:500;}
+.t-single{display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:center;margin-bottom:8px;font-size:12px;}
+.t-single span{color:#64748B;font-weight:500;}
+.t-single input{height:32px;border:1px solid #E2E8F0;border-radius:6px;padding:0 8px;font-size:12px;font-family:inherit;outline:none;width:100%;}
+.t-single input:focus{border-color:#60A5FA;}
+.s-section{margin-bottom:18px;}
+.s-section h3{font-size:12px;font-weight:600;margin-bottom:10px;letter-spacing:0.04em;}
+.s-section h3.lit{color:#1D4ED8;}
+.s-section h3.num{color:#15803D;}
+.s-section p{font-size:12px;font-weight:600;color:#475569;margin-bottom:8px;margin-top:12px;}
+.import-zone{border:2px dashed #E2E8F0;border-radius:8px;padding:18px;text-align:center;cursor:pointer;transition:all 0.15s;margin-bottom:12px;}
+.import-zone:hover{border-color:#60A5FA;background:#F0F9FF;}
+.import-zone p{font-size:13px;color:#64748B;}
+.import-zone .hint{font-size:11px;color:#CBD5E1;margin-top:6px;}
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;border:1px solid #E2E8F0;background:#fff;color:#0F172A;font-family:inherit;transition:all 0.15s;white-space:nowrap;}
+.btn:hover{background:#F8FAFC;}
+.btn-primary{background:#0F2847;color:#fff;border-color:#0F2847;}
+.btn-primary:hover{background:#1B3A6B;}
+.btn-save{background:#16A34A;color:#fff;border-color:#16A34A;}
+.btn-save:hover{background:#15803D;}
+.btn-danger{background:#FEF2F2;color:#991B1B;border-color:#FECACA;}
+.btn-danger:hover{background:#FEE2E2;}
+.btn-sm{height:28px;padding:0 10px;font-size:12px;}
+/* Modal */
+#modal-overlay{position:fixed;inset:0;background:rgba(15,40,71,0.55);z-index:200;display:none;align-items:flex-start;justify-content:center;padding:30px 16px;overflow-y:auto;}
+#modal-overlay.open{display:flex;}
+.modal{background:#fff;border-radius:12px;width:100%;max-width:640px;margin:auto;overflow:hidden;}
+.modal-hdr{background:#0F2847;color:#fff;padding:16px 22px;display:flex;align-items:center;justify-content:space-between;}
+.modal-hdr h2{font-size:15px;font-weight:600;margin:0;color:#fff;}
+.modal-body{padding:20px 22px;}
+.modal-2col{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;padding-top:16px;border-top:1px solid #F1F5F9;}
+.m-section-lbl{font-size:11px;font-weight:600;letter-spacing:0.04em;margin:14px 0 8px;padding-top:14px;border-top:1px solid #F1F5F9;}
+.m-section-lbl.lit{color:#1D4ED8;}
+.m-section-lbl.num{color:#15803D;}
+.m-section-lbl.prev{color:#7C3AED;}
+/* Modal tabs */
+.modal-tabs{display:flex;gap:0;margin-bottom:16px;border:1px solid #E2E8F0;border-radius:7px;overflow:hidden;}
+.modal-tab{flex:1;padding:8px 12px;font-size:12px;font-weight:500;border:none;background:#F8FAFC;color:#64748B;cursor:pointer;font-family:inherit;transition:all 0.12s;}
+.modal-tab.active{background:#0F2847;color:#fff;}
+.modal-tab-panel{display:none;}
+.modal-tab-panel.active{display:block;}
+/* Growth tab */
+.growth-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;}
+.growth-card{background:#fff;border-radius:10px;border:1px solid #E2E8F0;padding:16px 18px;}
+.growth-card-title{font-size:13px;font-weight:600;color:#0F172A;margin-bottom:2px;}
+.growth-card-sub{font-size:11px;color:#94A3B8;margin-bottom:14px;}
+.growth-bar-wrap{margin-bottom:10px;}
+.growth-bar-label{display:flex;justify-content:space-between;font-size:11px;color:#64748B;margin-bottom:4px;}
+.growth-bar-track{background:#F1F5F9;border-radius:99px;height:8px;overflow:hidden;position:relative;}
+.growth-bar-fill{height:100%;border-radius:99px;transition:width 0.4s;}
+.growth-bar-expected{position:absolute;top:0;bottom:0;width:2px;background:#94A3B8;}
+.growth-summary{background:#F8FAFC;border-radius:10px;border:1px solid #E2E8F0;overflow:hidden;margin-bottom:14px;}
+.growth-summary table{width:100%;font-size:12px;}
+.growth-summary th{font-size:11px;font-weight:500;color:#94A3B8;padding:8px 14px;text-align:left;border-bottom:1px solid #F1F5F9;background:#F8FAFC;}
+.growth-summary td{padding:8px 14px;border-bottom:1px solid #F8FAFC;vertical-align:middle;}
+.growth-summary tr:last-child td{border:none;}
+/* Prev data badge */
+.prev-badge{display:inline-block;background:#EDE9FE;color:#6D28D9;font-size:10px;font-weight:600;padding:1px 6px;border-radius:3px;margin-left:6px;vertical-align:middle;}
+/* Domain flag columns */
+.th-flag-lit{background:#CCE8F8;color:#003366;font-size:10px;font-weight:600;letter-spacing:0.04em;border-left:2px solid #BFDBFE !important;white-space:nowrap;}
+.th-flag-num{background:#D4EDDA;color:#0A5C2A;font-size:10px;font-weight:600;letter-spacing:0.04em;border-left:2px solid #BBF7D0 !important;white-space:nowrap;}
+.flag-cell{text-align:center;padding:0;border-left:2px solid #E2E8F0;vertical-align:middle;}
+.srow:hover .flag-cell{}
+.srow.sel .flag-cell{}
+.flag-box{display:flex;align-items:center;justify-content:center;min-height:33px;font-size:12px;font-weight:700;}
+.flag-box-g{background:#DCFCE7;color:#166534;}
+.flag-box-a{background:#FEF9C3;color:#854D0E;}
+.flag-box-r{background:#FEE2E2;color:#991B1B;}
+.flag-box-n{background:#F1F5F9;color:#CBD5E1;}
+.flag-box-u{background:#F1F5F9;color:#64748B;font-size:9px;letter-spacing:-0.02em;}
+/* CSV Mapper */
+#mapper-overlay{position:fixed;inset:0;background:rgba(15,40,71,0.6);z-index:250;display:none;align-items:flex-start;justify-content:center;padding:30px 16px;overflow-y:auto;}
+#mapper-overlay.open{display:flex;}
+.mapper-modal{background:#fff;border-radius:14px;width:100%;max-width:720px;margin:auto;overflow:hidden;}
+.mapper-hdr{background:#0F2847;color:#fff;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;}
+.mapper-hdr h2{font-size:15px;font-weight:600;margin:0;}
+.mapper-body{padding:20px 22px;max-height:85vh;overflow-y:auto;}
+.mapper-source{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:#475569;}
+.map-table{width:100%;border-collapse:collapse;margin-bottom:16px;}
+.map-table th{font-size:11px;font-weight:500;color:#94A3B8;text-align:left;padding:0 0 8px;border-bottom:1px solid #F1F5F9;}
+.map-table td{padding:5px 0;border-bottom:1px solid #F8FAFC;vertical-align:middle;}
+.map-table td:first-child{font-size:12px;font-weight:500;color:#0F172A;width:200px;padding-right:12px;}
+.map-table select{width:100%;height:30px;border:1px solid #E2E8F0;border-radius:5px;padding:0 8px;font-size:12px;font-family:inherit;color:#0F172A;background:#fff;outline:none;}
+.map-table select:focus{border-color:#60A5FA;}
+.map-table select.auto{border-color:#86EFAC;background:#F0FDF4;}
+.mapper-mode{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap;}
+.mode-btn{flex:1;min-width:140px;border:1px solid #E2E8F0;border-radius:8px;padding:10px 12px;cursor:pointer;background:#fff;font-family:inherit;text-align:left;transition:all 0.15s;}
+.mode-btn:hover{border-color:#60A5FA;background:#F0F9FF;}
+.mode-btn.active{border-color:#1D4ED8;background:#EFF6FF;}
+.mode-btn .mt{font-size:12px;font-weight:600;color:#0F172A;display:block;}
+.mode-btn .ms{font-size:11px;color:#94A3B8;display:block;margin-top:2px;}
+.mapper-preview{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;margin-bottom:16px;}
+.preview-table{width:100%;border-collapse:collapse;font-size:11px;}
+.preview-table th{background:#E2E8F0;padding:5px 8px;text-align:left;font-weight:500;color:#475569;white-space:nowrap;}
+.preview-table td{padding:4px 8px;border-bottom:1px solid #F1F5F9;color:#0F172A;white-space:nowrap;}
+.mapper-actions{display:flex;justify-content:space-between;align-items:center;padding-top:14px;border-top:1px solid #F1F5F9;}
+.map-sec{font-size:10px;font-weight:600;letter-spacing:0.05em;padding:10px 0 4px;color:#94A3B8;}
+.map-sec.lit{color:#1D4ED8;}
+.map-sec.num{color:#15803D;}
+.map-sec.prev{color:#7C3AED;}
+.toast{position:fixed;bottom:24px;right:24px;background:#0F2847;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;font-weight:500;z-index:300;opacity:0;transition:opacity 0.2s;pointer-events:none;}
+.toast.show{opacity:1;}
+@media(max-width:900px){
+  .detail-grid,.settings-grid,.charts-grid,.growth-grid{grid-template-columns:1fr;}
+  #content{padding:12px 14px;}
+}
+@media print{
+  #header,.tab-btn,.filter-bar,.rag-key,.btn,#dpanel,#tab-nav{display:none!important;}
+  body{background:#fff;}
+}
+
+.naplan-split-card{padding:8px 12px;min-width:140px;}
+.naplan-halves{display:flex;border-radius:7px;overflow:hidden;margin-top:5px;height:44px;}
+.nh-str{flex:1;background:#88CCEE;color:#00264D;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.nh-nas{flex:1;background:#FF4000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.nh-pct{font-size:16px;font-weight:700;line-height:1;}
+.nh-lbl{font-size:9px;font-weight:600;margin-top:2px;opacity:0.85;letter-spacing:0.04em;text-transform:uppercase;}
+
+/* Lit / Num section divider */
+.sec-div{border-left:3px solid #94A3B8 !important;}
+.th-lit-banner{background:#1D4ED8;color:#fff;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;padding:5px 8px;text-align:center;}
+.th-num-banner{background:#15803D;color:#fff;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;padding:5px 8px;text-align:center;}
+.th-flag-header{font-size:9px;letter-spacing:0.04em;text-transform:uppercase;font-weight:700;padding:3px 4px;}
+/* Compact metric cards */
+.cards-grid{overflow:visible;margin-bottom:0;}
+
+
+.metric-card{padding:8px 12px;min-width:120px;}
+.metric-card .val{font-size:16px;}
+.metric-card .lbl{font-size:10px;}
+/* Compact rows */
+.srow td{padding-top:0 !important;padding-bottom:0 !important;height:24px;line-height:24px;}
+.rc{min-height:27px;}
+.flag-box{min-height:27px;}
+/* Compact filter bar */
+.filter-bar{padding:5px 10px;margin-bottom:6px;}
+.filter-bar select,.filter-bar input[type=text]{height:28px;font-size:11px;}
+.hm-btn{height:26px;font-size:11px;padding:0 8px;}
+/* Header compaction */
+#header{height:42px;}
+.tab-btn{padding:6px 12px;font-size:12px;}
+
+.rc-r2{background:#FF4000;color:#fff;position:relative;}
+.rc-r2::after{content:'!';position:absolute;bottom:2px;right:3px;font-size:7px;line-height:1;opacity:0.95;}
+.rag-r2{background:#FF4000;color:#fff;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:500;display:inline-block;white-space:nowrap;position:relative;}
+.rag-r2::after{content:'!';position:absolute;bottom:1px;right:2px;font-size:6px;}
+.flag-fill-r2{background:#FF4000;color:#fff;position:relative;}
+.flag-fill-r2::after{content:'!';position:absolute;bottom:2px;right:3px;font-size:7px;opacity:0.95;}
+.srow:hover .rc-r2{background:#EE3800;}
+.srow.sel .rc-r2{background:#EE3800;}
+
+
+
+
+
+
+
+
+
+
+.stat-cell{background:#0F2847;padding:0 !important;border:0;}
+.stat-cell.num-sec{border-left:3px solid #4B5563;}
+.cs-wrap{display:flex;height:32px;border-radius:0;overflow:hidden;}
+.cs-str{flex:1;background:#3B9CC7;display:flex;flex-direction:column;align-items:center;justify-content:center;border-right:1px solid #fff;}
+.cs-nas{flex:1;background:#E8420A;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.sp{font-size:11px;font-weight:700;color:#fff;line-height:1.1;}
+.sl{font-size:7px;font-weight:700;color:rgba(255,255,255,.9);line-height:1;text-transform:uppercase;}
+.cs-none{color:rgba(255,255,255,.3);font-size:10px;text-align:center;line-height:32px;}
+</style>
+</head>
+<body>
+<div id="header">
+  <div>
+    <div id="hdr-title" style="font-size:14px;font-weight:600;color:#fff;">Crusoe College — Literacy &amp; Numeracy Dashboard</div>
+    <div id="hdr-sub" style="font-size:12px;opacity:0.6;margin-top:1px;">2026</div>
+  </div>
+  <div class="header-right">
+    <span class="sync-badge">● Compass connected</span>
+    <button class="btn btn-sm" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.2);" onclick="window.print()">Print</button>
+    <button class="btn btn-sm btn-primary" onclick="openModal()">+ Add student</button>
+    <a href="YOUR_GOOGLE_DOC_URL" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,0.12);color:#fff;text-decoration:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:500;border:1px solid rgba(255,255,255,0.2);transition:background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.12)'">&#128172; Feedback</a>
+  </div>
+</div>
+<div id="tab-nav">
+  <button class="tab-btn active" onclick="showTab('data',this)">Data view</button>
+  <button class="tab-btn" onclick="showTab('growth',this)">Growth modelling</button>
+  <button class="tab-btn" onclick="showTab('charts',this)">Class charts</button>
+  <button class="tab-btn" onclick="showTab('settings',this)">Settings</button>
+</div>
+<div id="content">
+
+<!-- DATA TAB -->
+<div id="tab-data" class="tab-panel active">
+  <div class="filter-bar">
+    <select id="fSch" onchange="updateCls();renderData()"></select>
+    <select id="fYr" onchange="updateCls();renderData()"></select>
+    <select id="fCls" onchange="renderData()"></select>
+    <input id="fNm" type="text" placeholder="Search student name...">
+    <select id="fAch" onchange="renderData()" title="Filter by achievement band"><option value="">All achievement</option><option value="exc">★ Exceeding</option><option value="g">Strong</option><option value="a">Developing</option><option value="r">NAS</option></select>
+    <select id="fGrw" onchange="renderData()" title="Filter by growth"><option value="">All growth</option><option value="high">High growth</option><option value="expected">Expected growth</option><option value="low">Low growth</option></select>
+    <button class="hm-btn" id="nasBtn" onclick="toggleNAS(this)" title="Show only students with NAS in any domain">&#9888; NAS only</button>
+    <button class="hm-btn" id="hmBtn" onclick="toggleHeatmap(this)" title="Colours only: see patterns across your class at a glance. Click again to show numbers.">Colours only</button>
+    <div class="rag-key">
+      <span>Key:</span>
+      <span class="rag-exc" style="font-size:11px;padding:2px 8px;">Exceeding</span>
+      <span class="rag-g" style="font-size:11px;padding:2px 8px;">Strong</span>
+      <span class="rag-a" style="font-size:11px;padding:2px 8px;">Developing</span>
+      <span class="rag-r" style="font-size:11px;padding:2px 8px;">NAS</span>
+    </div>
+  </div>
+  <div class="cards-grid" id="cards"></div>
+  <div class="table-wrap">
+    <div class="table-scroll">
+      <table id="tbl">
+                                                <colgroup>
+          <col style="width:110px"><col style="width:28px">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+          <col style="width:56px"><col class="t-grow" style="width:0">
+        </colgroup>
+        <thead>
+          <tr>
+            <th rowspan="3" style="text-align:left;padding:6px 10px;background:#0F2847;color:#fff;font-size:11px;font-weight:700;min-width:110px;">STUDENT</th>
+            <th rowspan="3" style="text-align:center;padding:6px 4px;background:#0F2847;color:rgba(255,255,255,.65);font-size:9px;font-weight:600;width:28px;">FM</th>
+            <th colspan="6" style="text-align:center;padding:5px 4px;background:#1D4ED8;color:#fff;font-size:11px;font-weight:700;letter-spacing:.06em;">LITERACY</th>
+            <th colspan="3" style="text-align:center;padding:5px 4px;background:#15803D;color:#fff;font-size:11px;font-weight:700;letter-spacing:.06em;border-left:3px solid #4B5563;">NUMERACY</th>
+          </tr>
+          <tr>
+            <th id="st-patr"  class="stat-cell" style="width:56px;"></th>
+            <th id="st-nr"    class="stat-cell" style="width:56px;"></th>
+            <th id="st-nw"    class="stat-cell" style="width:56px;"></th>
+            <th id="st-etj"   class="stat-cell" style="width:56px;"></th>
+            <th id="st-etjw"  class="stat-cell" style="width:56px;"></th>
+            <th id="st-etjsl" class="stat-cell" style="width:56px;"></th>
+            <th id="st-patm"  class="stat-cell num-sec" style="width:56px;"></th>
+            <th id="st-nn"    class="stat-cell" style="width:56px;"></th>
+            <th id="st-mtj"   class="stat-cell" style="width:56px;"></th>
+          </tr>
+          <tr>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">PAT-R</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">NAPLAN<br>Reading</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">NAPLAN<br>Write</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">Reading TJ<br>S2 25</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">Writing TJ<br>S2 25</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #1D4ED8;line-height:1.35;">Speaking TJ<br>S2 25</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #15803D;border-left:3px solid #4B5563;line-height:1.35;">Maths PAT</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #15803D;line-height:1.35;">NAPLAN<br>Num</th>
+            <th style="text-align:center;padding:4px 2px;font-size:9px;color:#374151;font-weight:500;background:#fff;border-bottom:2px solid #15803D;line-height:1.35;">Maths TJ<br>S2 25</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div class="row-footer">
+        <span id="rowCount"></span>
+        <div style="display:flex;gap:8px;">
+          <span style="font-size:11px;color:#CBD5E1;align-self:center;">&#128312; = calculated from previous data &nbsp;<span class="rag-miss">&mdash;</span> no data &nbsp;<span class="rag-bad">!</span> check value</span>
+          <button class="btn btn-sm" onclick="exportCSV()">Export CSV</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="dpanel" style="display:none;"></div>
+</div>
+
+<!-- GROWTH TAB -->
+<div id="tab-growth" class="tab-panel">
+  <div class="filter-bar">
+    <select id="gSch" onchange="renderGrowth()"></select>
+    <select id="gYr" onchange="renderGrowth()"></select>
+    <select id="gCls" onchange="renderGrowth()"></select>
+    <select id="gDomain" onchange="renderGrowth()">
+      <option value="all">All domains</option>
+      <option value="patr">PAT-R</option>
+      <option value="patm">PAT-M</option>
+      <option value="nr">NAPLAN<br>Reading</option>
+      <option value="nn">NAPLAN Numeracy</option>
+      <option value="etj">English TJ</option>
+      <option value="mtj">Maths TJ</option>
+    </select>
+    <div class="rag-key">
+      <span>Growth vs expected:</span>
+      <span class="rag-exc" style="font-size:11px;padding:2px 8px;">Exceeding</span>
+      <span class="rag-g" style="font-size:11px;padding:2px 8px;">Strong</span>
+      <span class="rag-a" style="font-size:11px;padding:2px 8px;">Developing</span>
+      <span class="rag-r" style="font-size:11px;padding:2px 8px;">NAS</span>
+    </div>
+  </div>
+  <div id="growth-cards" class="cards-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));"></div>
+  <div id="growth-summary" class="growth-summary" style="margin-bottom:14px;"></div>
+  <div class="growth-grid" id="growth-charts"></div>
+  <div class="table-wrap" id="growth-table-wrap">
+    <div class="table-scroll">
+      <table id="growth-table" style="min-width:700px;">
+        <thead>
+          <tr style="background:#F8FAFC;">
+            <th style="text-align:left;padding:10px 16px;font-size:11px;color:#94A3B8;font-weight:500;">Student</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;">Form</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh1">—</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh2">—</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh3">Actual growth</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh4">Expected</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh5">vs Expected</th>
+            <th style="text-align:center;padding:10px 8px;font-size:11px;color:#94A3B8;font-weight:500;" id="gh6">RAG</th>
+          </tr>
+        </thead>
+        <tbody id="growth-tbody"></tbody>
+      </table>
+      <div class="row-footer"><span id="growth-count"></span></div>
+    </div>
+  </div>
+</div>
+
+<!-- CHARTS TAB -->
+<div id="tab-charts" class="tab-panel">
+  <div class="charts-filter">
+    <label>Year level:</label><select id="chartYr" onchange="renderCharts()"></select>
+    <label>School:</label><select id="chartSch" onchange="renderCharts()"></select>
+    <span style="font-size:11px;color:#CBD5E1;margin-left:8px;">Bars = class averages. Dashed lines = RAG thresholds.</span>
+  </div>
+  <div class="charts-grid">
+    <div class="chart-card"><div class="chart-title">PAT-R — Achievement</div><div class="chart-sub">Average scale score by class</div><div class="chart-wrap"><canvas id="cPATR" role="img" aria-label="PAT-R average achievement by class"></canvas></div></div>
+    <div class="chart-card"><div class="chart-title">PAT-M — Achievement</div><div class="chart-sub">Average scale score by class</div><div class="chart-wrap"><canvas id="cPATM" role="img" aria-label="PAT-M average achievement by class"></canvas></div></div>
+    <div class="chart-card"><div class="chart-title">NAPLAN Reading — Achievement</div><div class="chart-sub">Average score by class</div><div class="chart-wrap"><canvas id="cNR" role="img" aria-label="NAPLAN Reading average by class"></canvas></div></div>
+    <div class="chart-card"><div class="chart-title">NAPLAN Numeracy — Achievement</div><div class="chart-sub">Average score by class</div><div class="chart-wrap"><canvas id="cNN" role="img" aria-label="NAPLAN Numeracy average by class"></canvas></div></div>
+    <div class="chart-card"><div class="chart-title">English TJ — Achievement</div><div class="chart-sub">Average VC level by class</div><div class="chart-wrap"><canvas id="cETJ" role="img" aria-label="English TJ average by class"></canvas></div></div>
+    <div class="chart-card"><div class="chart-title">Maths TJ — Achievement</div><div class="chart-sub">Average VC level by class</div><div class="chart-wrap"><canvas id="cMTJ" role="img" aria-label="Maths TJ average by class"></canvas></div></div>
+  </div>
+</div>
+
+<!-- SETTINGS TAB -->
+<div id="tab-settings" class="tab-panel">
+  <div style="background:#FEF9C3;border:1px solid #FBBF24;border-radius:8px;padding:10px 16px;margin-bottom:14px;display:flex;align-items:center;gap:10px;font-size:13px;"><span style="font-size:18px;">&#9888;</span><div><strong>Data leader settings</strong> - These thresholds affect every colour in the dashboard. Talk to your data coordinator before making changes. <a href="#" onclick="resetToDefaults();return false" style="color:#1D4ED8;text-decoration:underline;">Reset to school defaults</a></div></div>
+  <div class="settings-grid">
+    <div class="s-card">
+      <h2>School information</h2>
+      <p class="desc">Displayed in the dashboard header.</p>
+      <div class="fg"><label>School name</label><input type="text" id="setName" placeholder="e.g. Riverside Primary School"></div>
+      <div class="fg"><label>Dashboard year</label><input type="text" id="setYear" placeholder="e.g. 2025"></div>
+      <button class="btn btn-save" onclick="saveSchoolInfo()">Save school info</button>
+    </div>
+    <div class="s-card">
+      <h2>Data management</h2>
+      <p class="desc">Import from Compass, ACER or ACARA exports. Column mapping is handled in the next step.</p>
+      <div class="import-zone" onclick="document.getElementById('csvFile').click()">
+        <p>Click to import CSV</p>
+        <div class="hint">Any CSV layout — you'll map columns in the next step. Supports current and previous period data in the same file.</div>
+      </div>
+      <input type="file" id="csvFile" accept=".csv" style="display:none" onchange="openMapper(event)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" onclick="downloadTemplate()">Download CSV template</button>
+        <button class="btn btn-danger" onclick="if(confirm('Clear ALL student data?'))clearData();">Clear all data</button>
+      </div>
+    </div>
+
+    <div class="s-card" style="grid-column:1/-1;">
+      <h2>RAG thresholds &amp; expected growth</h2>
+      <p class="desc"><strong>Achievement:</strong> Green = at/above upper value. Amber = between. Red = below lower.<br>
+      <strong>NAPLAN growth:</strong> compared against expected growth for that year-level transition (e.g. Yr3->Yr5). Green = meets/exceeds. Amber = within tolerance. Red = below.<br>
+      <strong>PAT growth:</strong> compared against expected annual scale-score gain. TJ growth: compared against expected VC level gain per year.</p>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:16px;">
+        <div>
+          <div class="s-section">
+            <h3 class="lit">LITERACY — ACHIEVEMENT</h3>
+            <p>PAT-R Achievement</p>
+            <div class="t-hdrs"><span></span><span class="rag-exc" style="font-size:10px;padding:1px 6px;">Exc &ge;</span><span class="rag-g" style="font-size:10px;padding:1px 6px;">Str &ge;</span></div>
+            <div class="t-row"><span>Year 7</span><input type="number" id="t_patr_7g" placeholder="111"><input type="number" id="t_patr_7a" placeholder="101"></div>
+            <div class="t-row"><span>Year 8</span><input type="number" id="t_patr_8g" placeholder="116"><input type="number" id="t_patr_8a" placeholder="106"></div>
+            <div class="t-row"><span>Year 9</span><input type="number" id="t_patr_9g" placeholder="120"><input type="number" id="t_patr_9a" placeholder="110"></div>
+            <div class="t-row"><span>Year 10</span><input type="number" id="t_patr_10g" placeholder="124"><input type="number" id="t_patr_10a" placeholder="114"></div>
+            <p>NAPLAN Reading Achievement</p>
+            <div class="t-hdrs"><span></span><span class="rag-exc" style="font-size:10px;padding:1px 6px;">Exc &ge;</span><span class="rag-g" style="font-size:10px;padding:1px 6px;">Str &ge;</span></div>
+            <div class="t-row"><span>Year 3</span><input type="number" id="t_nr3_g"><input type="number" id="t_nr3_a"></div>
+            <div class="t-row"><span>Year 5</span><input type="number" id="t_nr5_g"><input type="number" id="t_nr5_a"></div>
+            <div class="t-row"><span>Year 7</span><input type="number" id="t_nr7_g"><input type="number" id="t_nr7_a"></div>
+            <p>English TJ — expected VC level</p>
+            <div class="t-hdrs"><span></span><span style="font-size:11px;color:#94A3B8;">Expected</span><span></span></div>
+            <div class="t-single"><span>Year 3</span><input type="number" id="t_etj3"></div>
+            <div class="t-single"><span>Year 4</span><input type="number" id="t_etj4"></div>
+            <div class="t-single"><span>Year 5</span><input type="number" id="t_etj5"></div>
+            <div class="t-single"><span>Year 6</span><input type="number" id="t_etj6"></div>
+            <div class="t-single"><span>Year 7</span><input type="number" id="t_etj7"></div>
+            <div class="t-single"><span>Year 8</span><input type="number" id="t_etj8"></div>
+            <div class="t-single"><span>Year 9</span><input type="number" id="t_etj9"></div>
+            <div class="t-single"><span>Year 10</span><input type="number" id="t_etj10"></div>
+          </div>
+
+          <div class="s-section" style="border-top:1px solid #F1F5F9;padding-top:14px;">
+            <h3 style="color:#7C3AED;font-size:12px;font-weight:600;margin-bottom:10px;letter-spacing:0.04em;">LITERACY — EXPECTED GROWTH</h3>
+            <p>PAT-R growth per year (scale score)</p>
+            <div class="t-single"><span>Expected gain</span><input type="number" id="t_patr_exp_g"></div>
+            <div class="t-single"><span>Tolerance (±)</span><input type="number" id="t_patr_exp_tol"></div>
+            <p>NAPLAN Reading expected growth</p>
+            <div class="t-hdrs"><span></span><span style="font-size:11px;color:#94A3B8;">Expected</span><span style="font-size:11px;color:#94A3B8;">Tolerance</span></div>
+            <div class="t-row"><span>Yr 3 -> Yr 5</span><input type="number" id="t_nr_35_exp"><input type="number" id="t_nr_35_tol"></div>
+            <div class="t-row"><span>Yr 5 -> Yr 7</span><input type="number" id="t_nr_57_exp"><input type="number" id="t_nr_57_tol"></div>
+            <p>English TJ growth thresholds <span style="font-size:10px;color:#94A3B8;">(&#8805;0.5=Green, >0=Amber, &#8804;0=Red)</span></p>
+            <div class="t-single"><span>Expected gain</span><input type="number" id="t_etj_exp_g" step="0.5"></div>
+            <div class="t-single"><span>Tolerance (±)</span><input type="number" id="t_etj_exp_tol" step="0.5"></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="s-section">
+            <h3 class="num">NUMERACY — ACHIEVEMENT</h3>
+            <p>PAT-M Achievement</p>
+            <div class="t-hdrs"><span></span><span class="rag-exc" style="font-size:10px;padding:1px 6px;">Exc &ge;</span><span class="rag-g" style="font-size:10px;padding:1px 6px;">Str &ge;</span></div>
+            <div class="t-row"><span>Year 7</span><input type="number" id="t_patm_7g" placeholder="111"><input type="number" id="t_patm_7a" placeholder="101"></div>
+            <div class="t-row"><span>Year 8</span><input type="number" id="t_patm_8g" placeholder="116"><input type="number" id="t_patm_8a" placeholder="106"></div>
+            <div class="t-row"><span>Year 9</span><input type="number" id="t_patm_9g" placeholder="120"><input type="number" id="t_patm_9a" placeholder="110"></div>
+            <div class="t-row"><span>Year 10</span><input type="number" id="t_patm_10g" placeholder="124"><input type="number" id="t_patm_10a" placeholder="114"></div>
+            <p>NAPLAN Numeracy Achievement</p>
+            <div class="t-hdrs"><span></span><span class="rag-exc" style="font-size:10px;padding:1px 6px;">Exc &ge;</span><span class="rag-g" style="font-size:10px;padding:1px 6px;">Str &ge;</span></div>
+            <div class="t-row"><span>Year 3</span><input type="number" id="t_nn3_g"><input type="number" id="t_nn3_a"></div>
+            <div class="t-row"><span>Year 5</span><input type="number" id="t_nn5_g"><input type="number" id="t_nn5_a"></div>
+            <div class="t-row"><span>Year 7</span><input type="number" id="t_nn7_g"><input type="number" id="t_nn7_a"></div>
+            <p>Maths TJ — expected VC level</p>
+            <div class="t-hdrs"><span></span><span style="font-size:11px;color:#94A3B8;">Expected</span><span></span></div>
+            <div class="t-single"><span>Year 3</span><input type="number" id="t_mtj3"></div>
+            <div class="t-single"><span>Year 4</span><input type="number" id="t_mtj4"></div>
+            <div class="t-single"><span>Year 5</span><input type="number" id="t_mtj5"></div>
+            <div class="t-single"><span>Year 6</span><input type="number" id="t_mtj6"></div>
+            <div class="t-single"><span>Year 7</span><input type="number" id="t_mtj7"></div>
+            <div class="t-single"><span>Year 8</span><input type="number" id="t_mtj8"></div>
+            <div class="t-single"><span>Year 9</span><input type="number" id="t_mtj9"></div>
+            <div class="t-single"><span>Year 10</span><input type="number" id="t_mtj10"></div>
+          </div>
+
+          <div class="s-section" style="border-top:1px solid #F1F5F9;padding-top:14px;">
+            <h3 style="color:#7C3AED;font-size:12px;font-weight:600;margin-bottom:10px;letter-spacing:0.04em;">NUMERACY — EXPECTED GROWTH</h3>
+            <p>PAT-M growth per year (scale score)</p>
+            <div class="t-single"><span>Expected gain</span><input type="number" id="t_patm_exp_g"></div>
+            <div class="t-single"><span>Tolerance (±)</span><input type="number" id="t_patm_exp_tol"></div>
+            <p>NAPLAN Numeracy expected growth</p>
+            <div class="t-hdrs"><span></span><span style="font-size:11px;color:#94A3B8;">Expected</span><span style="font-size:11px;color:#94A3B8;">Tolerance</span></div>
+            <div class="t-row"><span>Yr 3 -> Yr 5</span><input type="number" id="t_nn_35_exp"><input type="number" id="t_nn_35_tol"></div>
+            <div class="t-row"><span>Yr 5 -> Yr 7</span><input type="number" id="t_nn_57_exp"><input type="number" id="t_nn_57_tol"></div>
+            <p>Maths TJ growth thresholds <span style="font-size:10px;color:#94A3B8;">(&#8805;0.5=Green, >0=Amber, &#8804;0=Red)</span></p>
+            <div class="t-single"><span>Expected gain</span><input type="number" id="t_mtj_exp_g" step="0.5"></div>
+            <div class="t-single"><span>Tolerance (±)</span><input type="number" id="t_mtj_exp_tol" step="0.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:8px;padding-top:16px;border-top:1px solid #F1F5F9;">
+        <button class="btn btn-save" onclick="saveThresholds()">Save &amp; apply thresholds</button>
+        <button class="btn" onclick="if(confirm('Reset to defaults?'))resetThresholds();">Reset to defaults</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div><!-- /content -->
+
+<!-- STUDENT MODAL -->
+<div id="modal-overlay">
+  <div class="modal">
+    <div class="modal-hdr">
+      <h2 id="modal-title">Add student</h2>
+      <button class="btn btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);" onclick="closeModal()">Cancel</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="modal-id">
+      <div class="modal-2col" style="margin-bottom:10px;">
+        <div class="fg"><label>Full name *</label><input type="text" id="m_name" placeholder="e.g. Amelia Chen"></div>
+        <div class="fg"><label>Form / Class</label><input type="text" id="m_form" placeholder="e.g. 5A"></div>
+        <div class="fg"><label>Year level</label><select id="m_yr"><option value="3">Year 3</option><option value="4">Year 4</option><option value="5" selected>Year 5</option><option value="6">Year 6</option><option value="7">Year 7</option></select></div>
+        <div class="fg"><label>School</label><input type="text" id="m_sch" placeholder="e.g. Riverside PS"></div>
+      </div>
+
+      <div class="modal-tabs">
+        <button class="modal-tab active" onclick="switchModalTab('current',this)">Current data</button>
+        <button class="modal-tab" onclick="switchModalTab('prev',this)">Previous data <span style="font-size:10px;opacity:0.7;">(for growth)</span></button>
+      </div>
+
+      <div id="mtab-current" class="modal-tab-panel active">
+        <div class="m-section-lbl lit">LITERACY</div>
+        <div class="modal-2col">
+          <div class="fg"><label>PAT-R Achievement</label><input type="number" id="m_patr_a" placeholder="Score"></div>
+          <div class="fg"><label>PAT-R Growth <span style="font-size:10px;color:#94A3B8;">(auto if prev set)</span></label><input type="number" id="m_patr_g" placeholder="Manual override"></div>
+          <div class="fg"><label>NAPLAN Reading Ach</label><input type="text" id="m_nr_a" placeholder="Score or Exceeding/Strong/Developing/NAS"></div>
+          <div class="fg"><label>NAPLAN Reading Growth</label><input type="number" id="m_nr_g" placeholder="Manual override"></div>
+          <div class="fg"><label>NAPLAN Writing Ach</label><input type="text" id="m_nw_a" placeholder="Exceeding/Strong/Developing/NAS"></div>
+          <div class="fg"><label>NAPLAN Writing Growth</label><input type="number" id="m_nw_g" placeholder="Manual override"></div>
+          <div class="fg"><label>English TJ Achievement</label><input type="number" id="m_etj_a" placeholder="VC Level number"></div>
+          <div class="fg"><label>English TJ Growth <span style="font-size:10px;color:#94A3B8;">(auto if prev set)</span></label><input type="number" id="m_etj_g" placeholder="Manual override"></div>
+        </div>
+        <div class="m-section-lbl num">NUMERACY</div>
+        <div class="modal-2col">
+          <div class="fg"><label>PAT-M Achievement</label><input type="number" id="m_patm_a" placeholder="Score"></div>
+          <div class="fg"><label>PAT-M Growth <span style="font-size:10px;color:#94A3B8;">(auto if prev set)</span></label><input type="number" id="m_patm_g" placeholder="Manual override"></div>
+          <div class="fg"><label>NAPLAN Numeracy Ach</label><input type="number" id="m_nn_a" placeholder="Score (blank if N/A)"></div>
+          <div class="fg"><label>NAPLAN Numeracy Growth <span style="font-size:10px;color:#94A3B8;">(auto if prev set)</span></label><input type="number" id="m_nn_g" placeholder="Manual override"></div>
+          <div class="fg"><label>Maths TJ Achievement</label><input type="number" id="m_mtj_a" placeholder="VC Level number"></div>
+          <div class="fg"><label>Maths TJ Growth <span style="font-size:10px;color:#94A3B8;">(auto if prev set)</span></label><input type="number" id="m_mtj_g" placeholder="Manual override"></div>
+        </div>
+      </div>
+
+      <div id="mtab-prev" class="modal-tab-panel">
+        <div style="background:#F5F3FF;border:1px solid #DDD6FE;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#5B21B6;">
+          Enter previous assessment data to enable auto-calculated growth. NAPLAN previous data should be from 2 years ago (e.g. Year 3 results for a current Year 5 student). PAT and TJ previous data should be from the last testing period.
+        </div>
+        <div class="m-section-lbl prev">PREVIOUS NAPLAN</div>
+        <div class="modal-2col">
+          <div class="fg"><label>Previous NAPLAN year level</label><select id="m_naplan_prev_yr"><option value="">Not yet tested</option><option value="3">Year 3</option><option value="5">Year 5</option><option value="7">Year 7</option></select></div>
+          <div class="fg"><label>Year tested</label><input type="number" id="m_naplan_prev_testyear" placeholder="e.g. 2023"></div>
+          <div class="fg"><label>Prev NAPLAN Reading</label><input type="number" id="m_prev_nr" placeholder="Score"></div>
+          <div class="fg"><label>Prev NAPLAN Numeracy</label><input type="number" id="m_prev_nn" placeholder="Score"></div>
+        </div>
+        <div class="m-section-lbl prev">PREVIOUS PAT &amp; TEACHER JUDGEMENT</div>
+        <div class="modal-2col">
+          <div class="fg"><label>Prev PAT-R Score</label><input type="number" id="m_prev_patr" placeholder="Scale score"></div>
+          <div class="fg"><label>Prev PAT-M Score</label><input type="number" id="m_prev_patm" placeholder="Scale score"></div>
+          <div class="fg"><label>Prev English TJ</label><input type="number" id="m_prev_etj" placeholder="VC Level number"></div>
+          <div class="fg"><label>Prev Maths TJ</label><input type="number" id="m_prev_mtj" placeholder="VC Level number"></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveStudent()">Save student</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CSV MAPPER MODAL -->
+<div id="mapper-overlay">
+  <div class="mapper-modal">
+    <div class="mapper-hdr">
+      <div><h2>Map your CSV columns</h2><p id="mapper-filename" style="font-size:12px;opacity:0.6;margin:3px 0 0;"></p></div>
+      <button class="btn btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2);" onclick="closeMapper()">Cancel</button>
+    </div>
+    <div class="mapper-body">
+      <div class="mapper-source" id="mapper-source-info"></div>
+      <div style="font-size:11px;font-weight:600;color:#94A3B8;margin-bottom:10px;letter-spacing:0.03em;">COLUMN MAPPING — match your CSV headers to each dashboard field</div>
+      <table class="map-table">
+        <thead><tr><th>Dashboard field</th><th>Your CSV column</th><th style="text-align:center;width:60px;">Auto?</th></tr></thead>
+        <tbody id="map-rows"></tbody>
+      </table>
+      <div style="font-size:11px;font-weight:600;color:#94A3B8;margin:14px 0 10px;padding-top:14px;border-top:1px solid #F1F5F9;letter-spacing:0.03em;">IMPORT MODE</div>
+      <div class="mapper-mode">
+        <button class="mode-btn active" id="mode-add" onclick="setMode('add',this)"><span class="mt">Add to existing</span><span class="ms">Append rows — keep current data</span></button>
+        <button class="mode-btn" id="mode-replace" onclick="setMode('replace',this)"><span class="mt">Replace matching</span><span class="ms">Update students by name</span></button>
+        <button class="mode-btn" id="mode-overwrite" onclick="setMode('overwrite',this)"><span class="mt">Replace all data</span><span class="ms">Clear existing, import fresh</span></button>
+      </div>
+      <div class="mapper-preview">
+        <p style="font-size:11px;font-weight:600;color:#64748B;margin-bottom:8px;letter-spacing:0.03em;">PREVIEW — first 3 rows</p>
+        <div style="height:1px;background:#E2E8F0;margin:12px 0 10px;"></div>
+  <div style="overflow-x:auto;overflow-y:auto;flex:1;min-height:0;"><table class="preview-table" id="preview-table"></table></div>
+      </div>
+      <div class="mapper-actions">
+        <span style="font-size:12px;color:#64748B;" id="mapper-count"></span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" onclick="closeMapper()">Cancel</button>
+          <button class="btn btn-primary" onclick="runImport()">Import students</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// =====================================================================
+// SAMPLE DATA
+// prev = previous period data for growth calculation
+// naplan_prev_yr = year level when NAPLAN was previously sat (e.g. 3 for a current Yr5 student)
+// =====================================================================
+var STUDENTS = [];
+
+// =====================================================================
+// DEFAULT THRESHOLDS
+// =====================================================================
+
+// -- PAT National Percentile Thresholds (ACER Table 5) -----------------------
+// exc = 75th percentile, str = 25th percentile, dev = 5th percentile
+var PAT_THRESHOLDS = {
+  r:{7:{exc:139.4,str:121.9,dev:109.4},8:{exc:141.2,str:124.0,dev:111.6},9:{exc:143.9,str:127.2,dev:115.2},10:{exc:148.7,str:132.2,dev:120.4}},
+  m:{7:{exc:140.4,str:122.7,dev:109.9},8:{exc:142.0,str:125.3,dev:113.3},9:{exc:144.1,str:126.7,dev:114.2},10:{exc:145.4,str:128.7,dev:116.6}}
+};
+var DEFAULT_T={
+  patr:{7:{g:111,a:101},8:{g:116,a:106},9:{g:120,a:110},10:{g:124,a:114}},
+  patm:{7:{g:111,a:101},8:{g:116,a:106},9:{g:120,a:110},10:{g:124,a:114}},
+  nr:{3:{g:350,a:290},5:{g:480,a:420},7:{g:545,a:485}},
+  nn:{3:{g:360,a:300},5:{g:490,a:430},7:{g:555,a:495}},
+  etj:{3:2,4:3,5:4,6:5,7:7,8:8,9:9,10:10},etjw:{3:2,4:3,5:4,6:5,7:7,8:8,9:9,10:10},etjsl:{3:2,4:3,5:4,6:5,7:7,8:8,9:9,10:10},mtj:{3:2,4:3,5:4,6:5,7:7,8:8,9:9,10:10},
+  // Expected growth
+  patr_gr:{exp:8,tol:4},patm_gr:{exp:8,tol:4},
+  nr_gr:{'35':{exp:90,tol:25},'57':{exp:65,tol:20}},
+  nn_gr:{'35':{exp:95,tol:25},'57':{exp:65,tol:20}},
+  etj_gr:{exp:0.5,tol:0.4999},mtj_gr:{exp:0.5,tol:0.4999}
+};
+var T=JSON.parse(JSON.stringify(DEFAULT_T));
+var schoolName='Crusoe College';
+var dashYear='2026';
+
+// =====================================================================
+// GROWTH ENGINE
+// Returns calculated growth for each domain, and expected growth where applicable
+// =====================================================================
+function calcGrowth(s){
+  var p=s.prev||{};
+  function diff(cur,prv){return(cur!==null&&cur!==undefined&&prv!==null&&prv!==undefined)?Math.round((cur-prv)*10)/10:null;}
+
+  var patrG=diff(s.patr.a,p.patr);
+  var patmG=diff(s.patm.a,p.patm);
+  var nrG=diff(s.nr.a,p.nr);
+  var nnG=diff(s.nn.a,p.nn);
+  var etjG=diff(s.etj.a,p.etj);
+  var mtjG=diff(s.mtj.a,p.mtj);
+
+  // NAPLAN expected growth by transition
+  function naplExp(domain){
+    if(!p.naplan_yr)return null;
+    var key=p.naplan_yr+''+s.yr; // e.g. '35'
+    var tbl=domain==='nr'?T.nr_gr:T.nn_gr;
+    return tbl[key]||null;
+  }
+
+  return{
+    patr:{g:patrG,hasPrev:p.patr!==null&&p.patr!==undefined,exp:T.patr_gr},
+    patm:{g:patmG,hasPrev:p.patm!==null&&p.patm!==undefined,exp:T.patm_gr},
+    nr:{g:nrG,hasPrev:p.nr!==null&&p.nr!==undefined,exp:naplExp('nr'),prevYr:p.naplan_yr},
+    nn:{g:nnG,hasPrev:p.nn!==null&&p.nn!==undefined,exp:naplExp('nn'),prevYr:p.naplan_yr},
+    nw:{g:null,hasPrev:false,exp:null},
+    etj:{g:etjG,hasPrev:p.etj!==null&&p.etj!==undefined,exp:T.etj_gr},
+    mtj:{g:mtjG,hasPrev:p.mtj!==null&&p.mtj!==undefined,exp:T.mtj_gr},
+  };
+}
+
+// TJ growth RAG: >=0.5=green, >0=amber, <=0=red (per school policy)
+function rGrowthTJ(v){
+  if(v===null||v===undefined)return null;
+  if(v>=1.0)return'exc';
+  if(v>=0.5)return'g';
+  if(v>0)return'a';
+  return'r';
+}
+// PAT/NAPLAN growth RAG vs expected
+function rGrowth(actualG,exp,isNaplan){
+  if(actualG===null)return null;
+  if(!exp)return actualG>0?'g':actualG===0?'a':'r';
+  var expected=exp.exp,tol=exp.tol;
+  if(actualG>=expected+tol)return'exc';
+  if(actualG>=expected)return'g';
+  if(actualG>=0)return'a';
+  return'r';
+}
+
+// =====================================================================
+// ACHIEVEMENT RAG
+// =====================================================================
+function rPAT(v,type,yr){
+  if(v===null||v===undefined)return null;
+  var k=type==='patr'?'r':type==='patm'?'m':type;
+  var tbl=PAT_THRESHOLDS[k];
+  if(!tbl)return null;
+  var th=tbl[yr]||tbl[8]||{exc:141.2,str:124.0,dev:111.6};
+  if(v>=th.exc)return'exc';
+  if(v>=th.str)return'g';
+  if(v>=th.dev)return'a';
+  return'r';
+}
+function rNAPLAN(v,yr,numFn){
+  if(v===null||v===undefined)return null;
+  if(typeof v==='string'||isNaN(Number(v))){
+    var lv=String(v).toLowerCase().trim();
+    if(lv==='exceeding')return'exc';
+    if(lv==='strong')return'g';
+    if(lv==='developing')return'a';
+    if(lv==='needs additional support')return'r';
+    if(lv==='unknown level')return'u';
+    return null;
+  }
+  return numFn(Number(v),yr);
+}
+function rNR(v,yr){return rNAPLAN(v,yr,function(n,y){var t=T.nr[y]||T.nr[5];return n>=t.g?'g':n>=t.a?'a':'r';});}
+function rNN(v,yr){return rNAPLAN(v,yr,function(n,y){var t=T.nn[y]||T.nn[5];return n>=t.g?'g':n>=t.a?'a':'r';});}
+function rNW(v){return rNAPLAN(v,null,function(){return null;});}
+function rTJ(v,yr,type){
+  if(v===null||v===undefined)return null;
+  var e=yr-1;
+  if(v>e) return'exc';
+  if(v>=e) return'g';
+  if(v>=e-0.5) return'a';
+  if(v>=e-1.5) return'r';
+  return'r2';
+}
+
+// Average a set of RAG strings (g=2, a=1, r=0). Nulls excluded.
+// Result: avg>=1.5 -> g, avg>=0.5 -> a, else r. Returns null if no data.
+
+function abbrevNAPLAN(v){
+  if(v===null||v===undefined)return null;
+  var lv=String(v).toLowerCase().trim();
+  if(lv==='exceeding')return'Exc';
+  if(lv==='strong')return'Str';
+  if(lv==='developing')return'Dev';
+  if(lv==='needs additional support')return'NAS';
+  if(lv==='unknown level')return'?';
+  return v;
+}
+function avgRAG(rags){
+  var scored=rags.filter(function(r){return r==='exc'||r==='g'||r==='a'||r==='r'||r==='r2';});
+  if(!scored.length)return null;
+  if(scored.every(function(r){return r==='exc';}))return'exc';
+  var vals=scored.map(function(r){return r==='exc'?2:r==='g'?2:r==='a'?1:0;});
+  var avg=vals.reduce(function(a,b){return a+b;})/vals.length;
+  return avg>=1.5?'g':avg>=0.5?'a':'r';
+}
+function ragLabel(r){return '';}
+function ragTitle(r){return r==='exc'?'Exceeding (above 75th percentile)':r==='g'?'Strong (25th-75th percentile)':r==='a'?'Developing (5th-25th percentile)':r==='r2'?'Significantly below - 2 or more levels below year level':r==='r'?'Needs additional support (below 5th percentile)':r==='u'?'Unknown level - check source':'No data';}
+function ragBoxCls(r){if(r==='exc')return'flag-box flag-fill-exc';if(r==='r2')return'flag-box flag-fill-r2';if(r&&r!=='u')return'flag-box flag-fill-'+r;return r==='u'?'flag-box flag-box-u':'flag-box flag-box-n';}
+
+// Render a flag box cell
+function flagCell(rag,extraBorder,extraCls){
+  var bdr=extraBorder?'border-left:1px solid #BFDBFE;':'';
+  var fc=rag&&rag!=='u'?'flag-box flag-fill-'+rag:'flag-box flag-box-n';
+  var cls2=extraCls?' '+extraCls:'';
+  return'<td class="flag-cell'+cls2+'" style="padding:0;'+bdr+'" title="'+ragTitle(rag)+'"><div class="'+fc+'" style="min-height:33px;">'+ragLabel(rag)+'</div></td>';
+}
+function flagCellNum(rag,extraBorder,extraCls){
+  var bdr=extraBorder?'border-left:1px solid #BBF7D0;':'';
+  var fc=rag&&rag!=='u'?'flag-box flag-fill-'+rag:'flag-box flag-box-n';
+  var cls2=extraCls?' '+extraCls:'';
+  return'<td class="flag-cell'+cls2+'" style="padding:0;'+bdr+'" title="'+ragTitle(rag)+'"><div class="'+fc+'" style="min-height:33px;">'+ragLabel(rag)+'</div></td>';
+}
+
+function getR(s){
+  var gr=calcGrowth(s);
+  var pRA=rPAT(s.patr.a,'patr',s.yr);
+  var nRA=rNR(s.nr.a,s.yr);
+  var nWA=rNW(s.nw?s.nw.a:null);
+  var eTA=rTJ(s.etj.a,s.yr,'etj');
+  var eTWA=rTJ(s.etjw?s.etjw.a:null,s.yr,'etjw');
+  var eTSLA=rTJ(s.etjsl?s.etjsl.a:null,s.yr,'etjsl');
+  var pMA=rPAT(s.patm.a,'patm',s.yr);
+  var nNA=rNN(s.nn.a,s.yr);
+  var mTA=rTJ(s.mtj.a,s.yr,'mtj');
+  var pRG=rGrowth(gr.patr.g,gr.patr.exp,false);
+  var nRG=rGrowth(gr.nr.g,gr.nr.exp,true);
+  var nWG=rGrowth(gr.nw?gr.nw.g:null,null,false);
+  var eTG=rGrowthTJ(gr.etj.g);
+  var pMG=rGrowth(gr.patm.g,gr.patm.exp,false);
+  var nNG=rGrowth(gr.nn.g,gr.nn.exp,true);
+  var mTG=rGrowthTJ(gr.mtj.g);
+  return{
+    pRA:pRA,  pRG:pRG,  pRgr:gr.patr,
+    nRA:nRA,  nRG:nRG,  nRgr:gr.nr,
+    nWA:nWA,  nWG:nWG,
+    eTA:eTA,  eTG:eTG,  eTgr:gr.etj,
+    eTWA:eTWA, eTSLA:eTSLA,
+    pMA:pMA,  pMG:pMG,  pMgr:gr.patm,
+    nNA:nNA,  nNG:nNG,  nNgr:gr.nn,
+    mTA:mTA,  mTG:mTG,  mTgr:gr.mtj,
+    litAF: avgRAG([pRA,nRA,nWA,eTA,eTWA,eTSLA]),
+    litGF: avgRAG([pRG,nRG,nWG,eTG]),
+    numAF: avgRAG([pMA,nNA,mTA]),
+    numGF: avgRAG([pMG,nNG,mTG]),
+  };
+}
+
+// =====================================================================
+// SETTINGS PERSISTENCE
+// =====================================================================
+function loadSettings(){
+  try{var s=localStorage.getItem('lnd_settings2');if(s){var p=JSON.parse(s);T=p.T||T;schoolName=p.sn||schoolName;dashYear=p.dy||dashYear;}
+  }catch(e){}
+  // Privacy: student data is never stored in the browser; clear any old copy.
+  try{localStorage.removeItem('lnd_students2');}catch(e){}
+  updateHeader();
+  document.getElementById('setName').value=schoolName;
+  document.getElementById('setYear').value=dashYear;
+  loadTInputs();
+}
+function persist(){
+  // Persists settings/thresholds only. STUDENTS is never written to localStorage.
+  try{localStorage.setItem('lnd_settings2',JSON.stringify({T:T,sn:schoolName,dy:dashYear}));}catch(e){}
+}
+function updateHeader(){
+  document.getElementById('hdr-title').textContent=schoolName+' \u2014 Literacy & Numeracy Dashboard';
+  document.getElementById('hdr-sub').textContent=dashYear;
+}
+function saveSchoolInfo(){
+  schoolName=document.getElementById('setName').value.trim()||'My School';
+  dashYear=document.getElementById('setYear').value.trim()||'2025';
+  updateHeader();persist();toast('School info saved');
+}
+
+function loadTInputs(){
+  function sv(id,v){var el=document.getElementById(id);if(el)el.value=v;}
+  [7,8,9,10].forEach(function(y){
+    sv('t_patr_'+y+'g',(T.patr[y]||T.patr[7]).g);
+    sv('t_patr_'+y+'a',(T.patr[y]||T.patr[7]).a);
+    sv('t_patm_'+y+'g',(T.patm[y]||T.patm[7]).g);
+    sv('t_patm_'+y+'a',(T.patm[y]||T.patm[7]).a);
+  });
+  sv('t_nr3_g',T.nr[3].g);sv('t_nr3_a',T.nr[3].a);
+  sv('t_nr5_g',T.nr[5].g);sv('t_nr5_a',T.nr[5].a);
+  sv('t_nr7_g',T.nr[7].g);sv('t_nr7_a',T.nr[7].a);
+  sv('t_nn3_g',T.nn[3].g);sv('t_nn3_a',T.nn[3].a);
+  sv('t_nn5_g',T.nn[5].g);sv('t_nn5_a',T.nn[5].a);
+  sv('t_nn7_g',T.nn[7].g);sv('t_nn7_a',T.nn[7].a);
+  sv('t_etj3',T.etj[3]);sv('t_etj4',T.etj[4]);sv('t_etj5',T.etj[5]);sv('t_etj6',T.etj[6]);sv('t_etj7',T.etj[7]||7);sv('t_etj8',T.etj[8]||8);sv('t_etj9',T.etj[9]||9);sv('t_etj10',T.etj[10]||10);
+  sv('t_mtj3',T.mtj[3]);sv('t_mtj4',T.mtj[4]);sv('t_mtj5',T.mtj[5]);sv('t_mtj6',T.mtj[6]);sv('t_mtj7',T.mtj[7]||7);sv('t_mtj8',T.mtj[8]||8);sv('t_mtj9',T.mtj[9]||9);sv('t_mtj10',T.mtj[10]||10);
+  sv('t_patr_exp_g',T.patr_gr.exp);sv('t_patr_exp_tol',T.patr_gr.tol);
+  sv('t_patm_exp_g',T.patm_gr.exp);sv('t_patm_exp_tol',T.patm_gr.tol);
+  sv('t_nr_35_exp',T.nr_gr['35'].exp);sv('t_nr_35_tol',T.nr_gr['35'].tol);
+  sv('t_nr_57_exp',T.nr_gr['57'].exp);sv('t_nr_57_tol',T.nr_gr['57'].tol);
+  sv('t_nn_35_exp',T.nn_gr['35'].exp);sv('t_nn_35_tol',T.nn_gr['35'].tol);
+  sv('t_nn_57_exp',T.nn_gr['57'].exp);sv('t_nn_57_tol',T.nn_gr['57'].tol);
+  sv('t_etj_exp_g',T.etj_gr.exp);sv('t_etj_exp_tol',T.etj_gr.tol);
+  sv('t_mtj_exp_g',T.mtj_gr.exp);sv('t_mtj_exp_tol',T.mtj_gr.tol);
+}
+
+function saveThresholds(){
+  function n(id){return parseFloat(document.getElementById(id).value)||0;}
+  T.patr={};T.patm={};
+  [7,8,9,10].forEach(function(y){
+    T.patr[y]={g:n('t_patr_'+y+'g'),a:n('t_patr_'+y+'a')};
+    T.patm[y]={g:n('t_patm_'+y+'g'),a:n('t_patm_'+y+'a')};
+  });
+  T.nr[3]={g:n('t_nr3_g'),a:n('t_nr3_a')};T.nr[5]={g:n('t_nr5_g'),a:n('t_nr5_a')};T.nr[7]={g:n('t_nr7_g'),a:n('t_nr7_a')};
+  T.nn[3]={g:n('t_nn3_g'),a:n('t_nn3_a')};T.nn[5]={g:n('t_nn5_g'),a:n('t_nn5_a')};T.nn[7]={g:n('t_nn7_g'),a:n('t_nn7_a')};
+  T.etj={3:n('t_etj3'),4:n('t_etj4'),5:n('t_etj5'),6:n('t_etj6'),7:n('t_etj7')||7,8:n('t_etj8')||8,9:n('t_etj9')||9,10:n('t_etj10')||10};
+  T.mtj={3:n('t_mtj3'),4:n('t_mtj4'),5:n('t_mtj5'),6:n('t_mtj6'),7:n('t_mtj7')||7,8:n('t_mtj8')||8,9:n('t_mtj9')||9,10:n('t_mtj10')||10};
+  T.patr_gr={exp:n('t_patr_exp_g'),tol:n('t_patr_exp_tol')};
+  T.patm_gr={exp:n('t_patm_exp_g'),tol:n('t_patm_exp_tol')};
+  T.nr_gr={'35':{exp:n('t_nr_35_exp'),tol:n('t_nr_35_tol')},'57':{exp:n('t_nr_57_exp'),tol:n('t_nr_57_tol')}};
+  T.nn_gr={'35':{exp:n('t_nn_35_exp'),tol:n('t_nn_35_tol')},'57':{exp:n('t_nn_57_exp'),tol:n('t_nn_57_tol')}};
+  T.etj_gr={exp:n('t_etj_exp_g'),tol:n('t_etj_exp_tol')};
+  T.mtj_gr={exp:n('t_mtj_exp_g'),tol:n('t_mtj_exp_tol')};
+  persist();renderData();toast('Thresholds saved - dashboard updated');
+}
+function resetThresholds(){T=JSON.parse(JSON.stringify(DEFAULT_T));loadTInputs();persist();renderData();toast('Thresholds reset to defaults');}
+
+// =====================================================================
+// FILTER HELPERS
+// =====================================================================
+function getFiltered(schId,yrId,clsId,nmId){
+  var sch=document.getElementById(schId||'fSch').value;
+  var yr=document.getElementById(yrId||'fYr').value;
+  var cls=document.getElementById(clsId||'fCls').value;
+  var nm=(document.getElementById(nmId||'fNm').value||'').toLowerCase().trim();
+  var yrN=yr?parseInt(yr.replace('Year ','')):0;
+  return STUDENTS.filter(function(s){return(!sch||s.sch===sch)&&(!yrN||s.yr===yrN)&&(!cls||s.form===cls)&&(!nm||s.name.toLowerCase().indexOf(nm)>-1);});
+}
+function updateCls(){
+  var sch=document.getElementById('fSch').value;var yr=document.getElementById('fYr').value;
+  var yrN=yr?parseInt(yr.replace('Year ','')):0;
+  var f=STUDENTS.filter(function(s){return(!sch||s.sch===sch)&&(!yrN||s.yr===yrN);});
+  var cls=[...new Set(f.map(function(s){return s.form;}))].sort();
+  var fC=document.getElementById('fCls');var cur=fC.value;
+  fC.innerHTML='<option value="">All classes</option>'+cls.map(function(c){return'<option'+(c===cur?' selected':'')+'>'+c+'</option>';}).join('');
+}
+function initFilters(){
+  var schs=[...new Set(STUDENTS.map(function(s){return s.sch;}))].sort();
+  var yrs=[...new Set(STUDENTS.map(function(s){return s.yr;}))].sort();
+  function populate(id,vals,prefix,cur){var el=document.getElementById(id);if(!el)return;el.innerHTML=prefix+vals.map(function(v){return'<option'+(v===cur?' selected':'')+'>'+v+'</option>';}).join('');}
+  var cS=document.getElementById('fSch').value,cY=document.getElementById('fYr').value;
+  document.getElementById('fSch').innerHTML='<option value="">All schools</option>'+schs.map(function(s){return'<option'+(s===cS?' selected':'')+'>'+s+'</option>';}).join('');
+  document.getElementById('fYr').innerHTML='<option value="">All year levels</option>'+yrs.map(function(y){return'<option'+('Year '+y===cY?' selected':'')+'>Year '+y+'</option>';}).join('');
+  document.getElementById('chartYr').innerHTML='<option value="">All year levels</option>'+yrs.map(function(y){return'<option>Year '+y+'</option>';}).join('');
+  document.getElementById('chartSch').innerHTML='<option value="">All schools</option>'+schs.map(function(s){return'<option>'+s+'</option>';}).join('');
+  // Growth tab filters
+  var gSchEl=document.getElementById('gSch');var gYrEl=document.getElementById('gYr');var gClsEl=document.getElementById('gCls');
+  if(gSchEl)gSchEl.innerHTML='<option value="">All schools</option>'+schs.map(function(s){return'<option>'+s+'</option>';}).join('');
+  if(gYrEl)gYrEl.innerHTML='<option value="">All year levels</option>'+yrs.map(function(y){return'<option>Year '+y+'</option>';}).join('');
+  if(gClsEl){var allCls=[...new Set(STUDENTS.map(function(s){return s.form;}))].sort();gClsEl.innerHTML='<option value="">All classes</option>'+allCls.map(function(c){return'<option>'+c+'</option>';}).join('');}
+  updateCls();
+}
+
+// =====================================================================
+// DATA VIEW RENDER
+// =====================================================================
+var B2='border-left:2px solid #E2E8F0;';var B1='border-left:1px solid #F1F5F9;';
+var selId=null;
+
+function dataFlag(v,cls,rng,bad){
+  if(bad)return'bad';
+  if(v===null||v===undefined||v==='')return'miss';
+  if(!cls)return'bad';
+  if(rng){var n=Number(v);if(isNaN(n)||n<rng[0]||n>rng[1])return'bad';}
+  return null;
+}
+function escA(t){return String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function ac(v,cls,bl,showText,src,rng,bad,key){
+  var fl=dataFlag(v,cls,rng,bad);
+  if(fl==='miss'&&!key){
+    return'<td class="t-ach" style="'+(bl||'')+'"><span class="t-na">—</span></td>';
+  }
+  if(fl==='miss'){
+    return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-miss" title="No data">\u2014</div></td>';
+  }
+  if(fl==='bad'){
+    var why=(v===null||v===undefined||v==='')?'could not be read from Compass':escA(v)+(cls?' is outside the expected range':' is not a recognised value');
+    return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-bad" title="Check value: '+why+'">!</div></td>';
+  }
+  var tipText=String(v);
+  if(cls==='u')tipText='Unknown level - check source';
+  if(src)tipText+=' \u2014 '+String(src).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  var label=showText?abbrevNAPLAN(v):'';
+  return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-'+cls+'" title="'+tipText+'">'+label+'</div></td>';
+}
+function gc(gInfo,cls,bl,isNaplan){
+  var v=gInfo?gInfo.g:null;
+  if(v===null||v===undefined)return'<td class="t-grow" style="'+(bl||'')+'"><span class="t-na">\u2014</span></td>';
+  var arr=v>0?'\u25b2':v<0?'\u25bc':'\u2014';
+  var lbl=v>0?'+'+v:v===0?'+-0':''+v;
+  var calc=gInfo&&gInfo.hasPrev?' &diams;':'';
+  var gwCls=cls||'gw-'+rGrowth(v,gInfo?gInfo.exp:null,isNaplan);
+  return'<td class="t-grow" style="'+(bl||'')+'"><span class="'+gwCls+'">'+arr+'<span class="gw-num">'+lbl+calc+'</span></span></td>';
+}
+
+function buildRow(s){
+  var r;try{r=getR(s);}catch(e){console.warn("buildRow err",s.name,e);return'<tr><td colspan="11" style="color:#94A3B8;padding:6px 10px;font-size:11px;">'+s.name+' - data error</td></tr>';}
+  if(!r)return'';
+  return'<tr class="srow'+(selId===s.id?' sel':'')+'" onclick="selStu('+s.id+')" data-id="'+s.id+'">'+
+    '<td class="t-name">'+s.name+'</td>'+
+    '<td class="t-form">'+s.form+'</td>'+
+    ac(s.patr.a,r.pRA,B2,false,s.patr.src,[20,200],s.patr.bad,true)+gc(r.pRgr,r.pRG?'gw-'+r.pRG:null,'')+
+    ac(s.nr.a,r.nRA,B1,false,s.nr.src,null,s.nr.bad,true)+gc(r.nRgr,r.nRG?'gw-'+r.nRG:null,'',true)+
+    ac(s.nw?s.nw.a:null,r.nWA,B1,false,s.nw?s.nw.src:null,null,s.nw&&s.nw.bad)+'<td class="t-grow" style="'+B1+'"><span class="t-na">\u2014</span></td>'+
+    ac(s.etj.a,r.eTA,B1,true,null,null,null,true)+
+    ac(s.etjw?s.etjw.a:null,r.eTWA,B1,true)+
+    ac(s.etjsl?s.etjsl.a:null,r.eTSLA,B1,true)+gc(r.eTgr,r.eTG?'gw-'+r.eTG:null,'')+
+    ac(s.patm.a,r.pMA,B2,false,s.patm.src,[20,200],s.patm.bad,true)+gc(r.pMgr,r.pMG?'gw-'+r.pMG:null,'')+
+    ac(s.nn.a,r.nNA,B1,false,s.nn.src,null,s.nn.bad,true)+gc(r.nNgr,r.nNG?'gw-'+r.nNG:null,'',true)+
+    ac(s.mtj.a,r.mTA,B1,true,null,null,null,true)+gc(r.mTgr,r.mTG?'gw-'+r.mTG:null,'')+
+  '</tr>';
+}
+
+function renderCards(data){
+  var c=document.getElementById('cards');if(!c||!data.length){if(c)c.innerHTML='';return;}
+  var hasPrev=data.filter(function(s){return s.prev&&(s.prev.patr||s.prev.patm);}).length;
+  var atG=data.filter(function(s){var pr=rPAT(s.patr.a,'patr',s.yr),pm=rPAT(s.patm.a,'patm',s.yr);return(pr==='g'||pr==='exc')&&(pm==='g'||pm==='exc');}).length;
+  var atR=data.filter(function(s){return rPAT(s.patr.a,'patr',s.yr)==='r'||rPAT(s.patm.a,'patm',s.yr)==='r';}).length;
+  function mc(lbl,val,sub){return'<div class="metric-card"><div class="lbl">'+lbl+'</div><div class="val">'+(val!==null&&val!==undefined?val:'&mdash;')+'</div>'+(sub?'<div class="sub">'+sub+'</div>':'')+'</div>';}
+  c.innerHTML=
+    mc('Students',data.length)+
+    '<div class="metric-card"><div class="lbl">Strong/Exc both PAT</div><div style="margin-top:4px;"><span class="rag-g" style="padding:2px 6px;">'+atG+'</span><span class="sub"> of '+data.length+'</span></div></div>'+
+    '<div class="metric-card"><div class="lbl">NAS in either PAT</div><div style="margin-top:4px;"><span class="rag-r" style="padding:2px 6px;">'+atR+'</span><span class="sub"> of '+data.length+'</span></div></div>'+
+    mc('With prev data',hasPrev,'of '+data.length);
+}
+
+function ragRank(r){return r==='exc'?4:r==='g'?3:r==='a'?2:r==='r'?1:0;}
+function ragMin(a,b){if(!a)return b;if(!b)return a;return ragRank(a)<=ragRank(b)?a:b;}
+function ragMax(a,b){if(!a)return b;if(!b)return a;return ragRank(a)>=ragRank(b)?a:b;}
+
+function updateColStats(data){
+  function fill(id,items,strFn,nasFn){
+    var el=document.getElementById(id);if(!el)return;
+    var has=items.filter(function(x){return x!==null;});
+    if(!has.length){el.innerHTML='<div class="cs-none">-</div>';return;}
+    var str=has.filter(strFn).length,nas=has.filter(nasFn).length,tot=has.length;
+    el.innerHTML='<div class="cs-wrap">'+
+      '<div class="cs-str"><span class="sp">'+Math.round(str/tot*100)+'%</span><span class="sl">STRONG+</span></div>'+
+      '<div class="cs-nas"><span class="sp">'+Math.round(nas/tot*100)+'%</span><span class="sl">NAS</span></div>'+
+      '</div>';
+  }
+  function isStrNas(r){return{str:r==='exc'||r==='g',nas:r==='r'||r==='r2'};}
+  fill('st-patr',data.map(function(s){return s.patr.a!==null?s:null;}),
+    function(s){return s&&(rPAT(s.patr.a,'patr',s.yr)==='exc'||rPAT(s.patr.a,'patr',s.yr)==='g');},
+    function(s){return s&&rPAT(s.patr.a,'patr',s.yr)==='r';});
+  fill('st-patm',data.map(function(s){return s.patm.a!==null?s:null;}),
+    function(s){return s&&(rPAT(s.patm.a,'patm',s.yr)==='exc'||rPAT(s.patm.a,'patm',s.yr)==='g');},
+    function(s){return s&&rPAT(s.patm.a,'patm',s.yr)==='r';});
+  function naplanBand(v,good){var l=String(v||'').toLowerCase();return good?l==='exceeding'||l==='strong':l==='needs additional support';}
+  fill('st-nr', data.map(function(s){return s.nr&&s.nr.a?s:null;}),
+    function(s){return s&&naplanBand(s.nr.a,true);},function(s){return s&&naplanBand(s.nr.a,false);});
+  fill('st-nw', data.map(function(s){return s.nw&&s.nw.a?s:null;}),
+    function(s){return s&&naplanBand(s.nw.a,true);},function(s){return s&&naplanBand(s.nw.a,false);});
+  fill('st-nn', data.map(function(s){return s.nn&&s.nn.a?s:null;}),
+    function(s){return s&&naplanBand(s.nn.a,true);},function(s){return s&&naplanBand(s.nn.a,false);});
+  function tjBand(s,fld){var v=s[fld]&&s[fld].a;if(!v)return null;return rTJ(v,s.yr,fld);}
+  fill('st-etj', data.map(function(s){return s.etj&&s.etj.a?s:null;}),
+    function(s){var r=s&&tjBand(s,'etj');return r==='exc'||r==='g';},
+    function(s){var r=s&&tjBand(s,'etj');return r==='r'||r==='r2';});
+  fill('st-etjw',data.map(function(s){return s.etjw&&s.etjw.a?s:null;}),
+    function(s){var r=s&&tjBand(s,'etjw');return r==='exc'||r==='g';},
+    function(s){var r=s&&tjBand(s,'etjw');return r==='r'||r==='r2';});
+  fill('st-etjsl',data.map(function(s){return s.etjsl&&s.etjsl.a?s:null;}),
+    function(s){var r=s&&tjBand(s,'etjsl');return r==='exc'||r==='g';},
+    function(s){var r=s&&tjBand(s,'etjsl');return r==='r'||r==='r2';});
+  fill('st-mtj', data.map(function(s){return s.mtj&&s.mtj.a?s:null;}),
+    function(s){var r=s&&tjBand(s,'mtj');return r==='exc'||r==='g';},
+    function(s){var r=s&&tjBand(s,'mtj');return r==='r'||r==='r2';});
+}
+function renderData(){
+  var data=getFiltered();
+  var body=document.getElementById('tbody');var cnt=document.getElementById('rowCount');
+  renderCards(data);
+  if(!data.length){body.innerHTML='<tr><td colspan="11" style="text-align:center;padding:2.5rem;color:#CBD5E1;font-size:13px;">No students match the current filters</td></tr>';cnt.textContent='';if(selId){selId=null;document.getElementById('dpanel').style.display='none';}updateColStats(data);return;}
+  body.innerHTML=data.map(buildRow).join('');
+  cnt.textContent=data.length+' student'+(data.length!==1?'s':'')+' shown';
+updateColStats(data);
+}
+
+// =====================================================================
+// STUDENT DETAIL PANEL
+// =====================================================================
+function selStu(id){
+  var panel=document.getElementById('dpanel');
+  if(selId===id){selId=null;panel.style.display='none';renderData();return;}
+  selId=id;renderData();
+  var s=STUDENTS.find(function(x){return x.id===id;});
+  var r=getR(s);var gr=calcGrowth(s);
+  var ini=s.name.split(' ').map(function(n){return n[0];}).join('');
+  var p=s.prev||{};
+
+  function detRow(lbl,cur,curCls,prevVal,gInfo,isNaplan,src,rng,bad,key){
+    var fl=dataFlag(cur,curCls,rng,bad);
+    var curH=fl==='miss'&&!key?'<span style="color:#CBD5E1;font-size:12px;">\u2014</span>':fl==='miss'?'<span class="rag-miss" title="No data">\u2014</span>':fl==='bad'?'<span class="rag-bad" title="Check value">'+((cur===null||cur===undefined||cur==='')?'?':escA(cur))+' !</span>':'<span class="rag-'+(curCls||'a')+'">'+cur+'</span>';
+    if(src&&fl===null)curH+='<div style="font-size:10px;color:#94A3B8;margin-top:2px;white-space:nowrap;">'+String(src).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</div>';
+    var prevH=prevVal!==null&&prevVal!==undefined?'<span class="rag-b">'+prevVal+'</span>':'<span style="color:#CBD5E1;font-size:12px;">\u2014</span>';
+    var gv=gInfo?gInfo.g:null;var gc2='\u2014';
+    if(gv!==null){
+      var rc=rGrowth(gv,gInfo.exp,isNaplan);
+      var arr=gv>0?'\u25b2':gv<0?'\u25bc':'\u2014';
+      gc2='<span class="gw-'+rc+'">'+arr+' '+(gv>0?'+':'')+gv+(gInfo.hasPrev?' &#128312;':'')+' </span>';
+      if(gInfo.exp){var expLine=' <span style="font-size:10px;color:#94A3B8;">(exp: '+(isNaplan?gInfo.exp.exp:gInfo.exp.exp)+')</span>';gc2+=expLine;}
+    }
+    return'<tr><td>'+lbl+'</td><td style="padding-left:10px;">'+curH+'</td><td style="padding-left:10px;">'+prevH+'</td><td style="padding-left:10px;">'+gc2+'</td></tr>';
+  }
+
+  var naplPrevLabel=p.naplan_yr?'Yr '+p.naplan_yr+(p.naplan_testyear?' ('+p.naplan_testyear+')':''):'\u2014';
+
+  panel.innerHTML=
+    '<div class="detail-hdr">'+
+      '<div style="display:flex;align-items:center;gap:12px;">'+
+        '<div class="avatar">'+ini+'</div>'+
+        '<div><div style="font-size:15px;font-weight:600;color:#0F172A;">'+s.name+'</div>'+
+        '<div style="font-size:12px;color:#94A3B8;margin-top:2px;">'+s.form+' &middot; Year '+s.yr+' &middot; '+s.sch+(p.naplan_yr?' &middot; NAPLAN prev: '+naplPrevLabel:'')+'</div></div>'+
+      '</div>'+
+      '<div style="display:flex;gap:8px;"><button class="btn btn-sm" onclick="editStudent('+s.id+')">Edit</button><button class="btn btn-sm btn-danger" onclick="deleteStudent('+s.id+')">Remove</button></div>'+
+    '</div>'+
+    '<div class="detail-grid">'+
+      '<div>'+
+        '<div class="dom-lbl lit">LITERACY</div>'+
+        '<table class="dt"><thead><tr>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;text-align:left;padding-bottom:8px;">Assessment</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Current</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#7C3AED;padding-bottom:8px;padding-left:10px;">Previous</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Growth</th>'+
+        '</tr></thead><tbody>'+
+          detRow('PAT-R',s.patr.a,r.pRA,p.patr,gr.patr,false,s.patr.src,[20,200],s.patr.bad,true)+
+          detRow('NAPLAN Reading',s.nr.a,r.nRA,p.nr,gr.nr,true,s.nr.src,null,s.nr.bad,true)+
+          detRow('English TJ',s.etj.a,r.eTA,p.etj,gr.etj,false,null,null,null,true)+
+        '</tbody></table>'+
+      '</div>'+
+      '<div>'+
+        '<div class="dom-lbl num">NUMERACY</div>'+
+        '<table class="dt"><thead><tr>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;text-align:left;padding-bottom:8px;">Assessment</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Current</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#7C3AED;padding-bottom:8px;padding-left:10px;">Previous</th>'+
+          '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Growth</th>'+
+        '</tr></thead><tbody>'+
+          detRow('PAT-M',s.patm.a,r.pMA,p.patm,gr.patm,false,s.patm.src,[20,200],s.patm.bad,true)+
+          detRow('NAPLAN Numeracy',s.nn.a,r.nNA,p.nn,gr.nn,true,s.nn.src,null,s.nn.bad,true)+
+          detRow('Maths TJ',s.mtj.a,r.mTA,p.mtj,gr.mtj,false,null,null,null,true)+
+        '</tbody></table>'+
+      '</div>'+
+    '</div>';
+
+  panel.style.display='block';
+  setTimeout(function(){panel.scrollIntoView({behavior:'smooth',block:'nearest'});},60);
+}
+
+function deleteStudent(id){
+  if(!confirm('Remove this student?'))return;
+  STUDENTS=STUDENTS.filter(function(s){return s.id!==id;});
+  persist();selId=null;document.getElementById('dpanel').style.display='none';
+  initFilters();renderData();toast('Student removed');
+}
+
+// =====================================================================
+// GROWTH TAB
+// ================// =====================================================================
+// GROWTH TAB
+// =====================================================================
+var gCharts={};
+
+function getGrowthFiltered(){
+  var sch=document.getElementById('gSch').value;
+  var yr=document.getElementById('gYr').value;
+  var cls=document.getElementById('gCls').value;
+  var yrN=yr?parseInt(yr.replace('Year ','')):0;
+  return STUDENTS.filter(function(s){return(!sch||s.sch===sch)&&(!yrN||s.yr===yrN)&&(!cls||s.form===cls);});
+}
+
+function renderGrowth(){
+  var domain=document.getElementById('gDomain').value;
+  var data=getGrowthFiltered();
+  var domainList=domain==='all'?['patr','nr','etj','patm','nn','mtj']:[domain];
+  var domainLabels={patr:'PAT-R',nr:'NAPLAN Reading',etj:'English TJ',patm:'PAT-M',nn:'NAPLAN Numeracy',mtj:'Maths TJ'};
+  var domainIsNaplan={patr:false,nr:true,etj:false,patm:false,nn:true,mtj:false};
+
+  function countRag(domain2){
+    var g=0,a=0,r=0,n=0;
+    data.forEach(function(s){
+      var gr=calcGrowth(s);var d=gr[domain2];if(d.g===null){n++;return;}
+      var rc=rGrowth(d.g,d.exp,domainIsNaplan[domain2]);
+      if(rc==='g')g++;else if(rc==='a')a++;else r++;
+    });
+    return{g:g,a:a,r:r,n:n};
+  }
+
+  var firstDomain=domainList[0];var rc0=countRag(firstDomain);
+  var withPrev=data.filter(function(s){var gr=calcGrowth(s);return gr[firstDomain].hasPrev;}).length;
+  var gcards=document.getElementById('growth-cards');
+  gcards.innerHTML=
+    '<div class="metric-card"><div class="lbl">Students</div><div class="val">'+data.length+'</div></div>'+
+    '<div class="metric-card"><div class="lbl">With previous data</div><div style="margin-top:6px;"><span class="rag-b">'+withPrev+'</span><span class="sub"> of '+data.length+'</span></div></div>'+
+    '<div class="metric-card"><div class="lbl">Above expected growth</div><div style="margin-top:6px;"><span class="rag-g">'+rc0.g+'</span></div></div>'+
+    '<div class="metric-card"><div class="lbl">Meeting expected growth</div><div style="margin-top:6px;"><span class="rag-a">'+rc0.a+'</span></div></div>'+
+    '<div class="metric-card"><div class="lbl">Below expected growth</div><div style="margin-top:6px;"><span class="rag-r">'+rc0.r+'</span></div></div>';
+
+  var summRows=domainList.map(function(d){
+    var rc=countRag(d);var total=rc.g+rc.a+rc.r;
+    var pctG=total?Math.round(rc.g/total*100):0;
+    var pctA=total?Math.round(rc.a/total*100):0;
+    var pctR=total?Math.round(rc.r/total*100):0;
+    var isN=domainIsNaplan[d];
+    var expLabel=isN?(T.nr_gr['35']?'Yr3\u21925: +'+T.nr_gr['35'].exp:'\u2014'):'exp: +'+(d==='patr'?T.patr_gr.exp:d==='patm'?T.patm_gr.exp:d==='etj'?T.etj_gr.exp:T.mtj_gr.exp);
+    return'<tr>'+
+      '<td style="font-weight:500;">'+domainLabels[d]+'</td>'+
+      '<td style="color:#94A3B8;font-size:11px;">'+expLabel+'</td>'+
+      '<td><span class="rag-g">'+rc.g+'</span></td>'+
+      '<td><span class="rag-a">'+rc.a+'</span></td>'+
+      '<td><span class="rag-r">'+rc.r+'</span></td>'+
+      '<td><span class="rag-b">'+rc.n+'</span></td>'+
+      '<td><div style="display:flex;height:6px;border-radius:99px;overflow:hidden;background:#F1F5F9;min-width:80px;">'+
+        '<div style="width:'+pctG+'%;background:#86EFAC;"></div>'+
+        '<div style="width:'+pctA+'%;background:#FDE68A;"></div>'+
+        '<div style="width:'+pctR+'%;background:#FCA5A5;"></div>'+
+      '</div></td></tr>';
+  }).join('');
+
+  document.getElementById('growth-summary').innerHTML=
+    '<table><thead><tr>'+
+    '<th>Domain</th><th>Expected</th><th><span class="rag-exc" style="font-size:10px;">Exc</span></th><th><span class="rag-g" style="font-size:10px;">Str</span></th><th><span class="rag-a" style="font-size:10px;">Dev</span></th><th><span class="rag-r" style="font-size:10px;">NAS</span></th><th><span class="rag-b" style="font-size:10px;">No data</span></th><th style="min-width:100px;">Distribution</th></tr></thead><tbody>'+summRows+'</tbody></table>';
+
+  var chartDoms=domain==='all'?domainList:domainList.slice(0,1);
+  var gc2=document.getElementById('growth-charts');
+  gc2.innerHTML='';
+  Object.keys(gCharts).forEach(function(k){if(gCharts[k]){gCharts[k].destroy();}});
+  gCharts={};
+
+  chartDoms.forEach(function(d){
+    var isN=domainIsNaplan[d];
+    var sd=data.filter(function(s){return calcGrowth(s)[d].hasPrev;});
+    if(!sd.length)return;
+    var labels=sd.map(function(s){return s.name.split(' ')[0];});
+    var actuals=sd.map(function(s){return calcGrowth(s)[d].g;});
+    var expGr=sd.map(function(s){var e=calcGrowth(s)[d].exp;return e?e.exp:null;})[0];
+    var colors=sd.map(function(s){var rc=rGrowth(calcGrowth(s)[d].g,calcGrowth(s)[d].exp,isN);return rc==='g'?'#86EFAC':rc==='a'?'#FDE68A':'#FCA5A5';});
+    var canvId='gc_'+d;
+    gc2.insertAdjacentHTML('beforeend','<div class="growth-card"><div class="growth-card-title">'+domainLabels[d]+'</div><div class="growth-card-sub">Actual growth per student'+(expGr!==null?' \u2014 expected: +'+expGr:'')+'</div><div class="chart-wrap"><canvas id="'+canvId+'" role="img"></canvas></div></div>');
+    var datasets=[{type:'bar',data:actuals,backgroundColor:colors,borderWidth:0,borderRadius:3}];
+    if(expGr!==null)datasets.push({type:'line',data:Array(labels.length).fill(expGr),borderColor:'#475569',borderDash:[5,4],borderWidth:1.5,pointRadius:0,fill:false,label:'Expected'});
+    gCharts[d]=new Chart(document.getElementById(canvId),{
+      type:'bar',data:{labels:labels,datasets:datasets},
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:function(ctx){return ctx.dataset.label||(ctx.parsed.y>0?'+':'')+ctx.parsed.y;}}}},
+      scales:{y:{grid:{color:'#F8FAFC'},ticks:{font:{size:11},color:'#94A3B8'}},x:{grid:{display:false},ticks:{font:{size:11},color:'#475569'}}}}
+    });
+  });
+
+  var primaryDomain=domainList[0];
+  document.getElementById('gh1').textContent='Previous';
+  document.getElementById('gh2').textContent='Current';
+  document.getElementById('gh3').textContent='Growth';
+  document.getElementById('gh4').textContent='Expected';
+  document.getElementById('gh5').textContent='vs Expected';
+  document.getElementById('gh6').textContent='RAG';
+
+  var tbody='';var shown=0;
+  data.forEach(function(s){
+    var gr=calcGrowth(s);var d=gr[primaryDomain];
+    if(!d.hasPrev&&domain!=='all')return;
+    var fieldMap={patr:'patr',patm:'patm',nr:'nr',nn:'nn',etj:'etj',mtj:'mtj'};
+    var prev=s.prev?s.prev[fieldMap[primaryDomain]]:null;
+    var cur=primaryDomain==='patr'?s.patr.a:primaryDomain==='patm'?s.patm.a:primaryDomain==='nr'?s.nr.a:primaryDomain==='nn'?s.nn.a:primaryDomain==='etj'?s.etj.a:s.mtj.a;
+    var gv=d.g;var expV=d.exp?d.exp.exp:null;var tol=d.exp?d.exp.tol:null;
+    var vs=gv!==null&&expV!==null?Math.round((gv-expV)*10)/10:null;
+    var rc=rGrowth(gv,d.exp,domainIsNaplan[primaryDomain]);
+    tbody+='<tr class="srow" onclick="selStu('+s.id+');showTab(\'data\',document.querySelectorAll(\'.tab-btn\')[0])" style="border-bottom:1px solid #F8FAFC;">'+
+      '<td class="t-name">'+s.name+'</td>'+
+      '<td class="t-form">'+s.form+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;">'+(prev!==null&&prev!==undefined?'<span class="rag-b">'+prev+'</span>':'<span class="t-na">\u2014</span>')+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;">'+(cur!==null&&cur!==undefined?'<span class="rag-'+(primaryDomain.indexOf('pat')>-1?rPAT(cur,primaryDomain,s.yr):'b')+'">'+cur+'</span>':'<span class="t-na">\u2014</span>')+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;">'+(gv!==null?'<span class="gw-'+(rc||'a')+'">'+(gv>0?'\u25b2 +':gv<0?'\u25bc ':'\u2014 ')+gv+'</span>':'<span class="t-na">\u2014</span>')+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;color:#64748B;font-size:12px;">'+(expV!==null?'+'+expV+(tol?' \u00b1'+tol:''):'\u2014')+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;">'+(vs!==null?'<span class="gw-'+rc+'">'+(vs>0?'+':'')+vs+'</span>':'<span class="t-na">\u2014</span>')+'</td>'+
+      '<td style="text-align:center;padding:7px 8px;">'+(rc?'<span class="rag-'+rc+'">'+(rc==='g'?'Above':rc==='a'?'Meeting':'Below')+'</span>':'<span class="t-na">\u2014</span>')+'</td>'+
+    '</tr>';shown++;
+  });
+  if(!shown)tbody='<tr><td colspan="8" style="text-align:center;padding:2rem;color:#CBD5E1;font-size:13px;">No previous data available for this selection</td></tr>';
+  document.getElementById('growth-tbody').innerHTML=tbody;
+  document.getElementById('growth-count').textContent=shown+' student'+(shown!==1?'s':'')+' shown';
+}
+
+// =====================================================================
+// CHARTS TAB
+// =====================================================================
+var CI={};
+function destroyChart(id){if(CI[id]){CI[id].destroy();delete CI[id];}}
+function mkChart(id,labels,vals,ragFn,greenTh,amberTh,yLbl,yMin){
+  destroyChart(id);
+  var n=labels.length;
+  var colors=vals.map(function(v){if(v===null)return'#E2E8F0';var r=ragFn(v);return r==='g'?'#86EFAC':r==='a'?'#FDE68A':'#FCA5A5';});
+  var borders=vals.map(function(v){if(v===null)return'#CBD5E1';var r=ragFn(v);return r==='g'?'#16A34A':r==='a'?'#D97706':'#DC2626';});
+  var datasets=[{type:'bar',label:'Class avg',data:vals,backgroundColor:colors,borderColor:borders,borderWidth:1.5,borderRadius:4}];
+  if(greenTh!=null){
+    datasets.push({type:'line',label:'Green threshold',data:Array(n).fill(greenTh),borderColor:'#16A34A',borderDash:[6,4],borderWidth:1.5,pointRadius:0,fill:false,tension:0});
+    datasets.push({type:'line',label:'Amber threshold',data:Array(n).fill(amberTh),borderColor:'#D97706',borderDash:[6,4],borderWidth:1.5,pointRadius:0,fill:false,tension:0});
+  }
+  CI[id]=new Chart(document.getElementById(id),{type:'bar',data:{labels:labels,datasets:datasets},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:function(ctx){return(ctx.dataset.label||'')+(ctx.parsed.y!==null?': '+ctx.parsed.y:'');}}}},
+    scales:{y:{beginAtZero:false,min:yMin,grid:{color:'#F8FAFC'},ticks:{font:{size:11},color:'#94A3B8'},title:{display:true,text:yLbl,font:{size:11},color:'#94A3B8'}},x:{grid:{display:false},ticks:{font:{size:12},color:'#475569'}}}}
+  });
+}
+function renderCharts(){
+  var yr=document.getElementById('chartYr').value;var sch=document.getElementById('chartSch').value;
+  var yrN=yr?parseInt(yr.replace('Year ','')):0;
+  var fAchV=document.getElementById('fAch').value;
+  var fGrwV=document.getElementById('fGrw').value;
+  var data=STUDENTS.filter(function(s){
+    if(!(!yrN||s.yr===yrN)||!(!sch||s.sch===sch))return false;
+    if(nasMode){var r0=getR(s);if(r0.litAF!=='r'&&r0.numAF!=='r')return false;}
+    if(fAchV||fGrwV){
+      var rr=getR(s);
+      if(fAchV){
+        var wa=ragMin(rr.litAF,rr.numAF);
+        if(wa!==fAchV)return false;
+      }
+      if(fGrwV){
+        var wg=ragMin(rr.litGF,rr.numGF),bg=ragMax(rr.litGF,rr.numGF);
+        if(fGrwV==='high'&&bg!=='exc')return false;
+        if(fGrwV==='expected'&&(bg==='exc'||wg==='r'))return false;
+        if(fGrwV==='low'&&wg!=='r')return false;
+      }
+    }
+    return true;
+  });
+  var cls=[...new Set(data.map(function(s){return s.form;}))].sort();
+  function byClass(fn){return cls.map(function(c){var cd=data.filter(function(s){return s.form===c;});var v=cd.map(fn).filter(function(x){return x!==null&&x!==undefined;});return v.length?Math.round(v.reduce(function(a,b){return a+b;})/v.length*10)/10:null;});}
+  var avgYr=yrN||5;var nrT=T.nr[avgYr]||T.nr[5];var nnT=T.nn[avgYr]||T.nn[5];
+  var patrTh=PAT_THRESHOLDS.r[avgYr]||PAT_THRESHOLDS.r[8];var patmTh=PAT_THRESHOLDS.m[avgYr]||PAT_THRESHOLDS.m[8];
+  mkChart('cPATR',cls,byClass(function(s){return s.patr.a;}),function(v){return rPAT(v,'r',avgYr);},patrTh.exc,patrTh.str,'Scale score',50);
+  mkChart('cPATM',cls,byClass(function(s){return s.patm.a;}),function(v){return rPAT(v,'m',avgYr);},patmTh.exc,patmTh.str,'Scale score',50);
+  mkChart('cNR',cls,byClass(function(s){return s.nr.a;}),function(v){return rNR(v,avgYr);},nrT.g,nrT.a,'Score',200);
+  mkChart('cNN',cls,byClass(function(s){return s.nn.a;}),function(v){return rNN(v,avgYr);},nnT.g,nnT.a,'Score',200);
+  mkChart('cETJ',cls,byClass(function(s){return s.etj.a;}),function(v){return rTJ(v,avgYr,'etj');},T.etj[avgYr],T.etj[avgYr]-1,'VC Level',0);
+  mkChart('cMTJ',cls,byClass(function(s){return s.mtj.a;}),function(v){return rTJ(v,avgYr,'mtj');},T.mtj[avgYr],T.mtj[avgYr]-1,'VC Level',0);
+}
+
+// =====================================================================
+// MODAL
+// =====================================================================
+function switchModalTab(tab,btn){
+  document.querySelectorAll('.modal-tab').forEach(function(b){b.classList.remove('active');});
+  document.querySelectorAll('.modal-tab-panel').forEach(function(p){p.classList.remove('active');});
+  btn.classList.add('active');document.getElementById('mtab-'+tab).classList.add('active');
+}
+function openModal(s){
+  document.getElementById('modal-title').textContent=s?'Edit student':'Add student';
+  document.getElementById('modal-id').value=s?s.id:'';
+  function sv(id,v){var el=document.getElementById(id);if(el)el.value=(v!==null&&v!==undefined)?v:'';}
+  var p=s&&s.prev?s.prev:{};
+  if(s){
+    sv('m_name',s.name);sv('m_form',s.form);document.getElementById('m_yr').value=s.yr;sv('m_sch',s.sch);
+    sv('m_patr_a',s.patr.a);sv('m_patr_g',s.patr.g||'');sv('m_nr_a',s.nr.a);sv('m_nr_g',s.nr.g||'');
+    sv('m_etj_a',s.etj.a);sv('m_etj_g',s.etj.g||'');sv('m_patm_a',s.patm.a);sv('m_patm_g',s.patm.g||'');
+    sv('m_nn_a',s.nn.a);sv('m_nn_g',s.nn.g||'');sv('m_mtj_a',s.mtj.a);sv('m_mtj_g',s.mtj.g||'');
+    sv('m_naplan_prev_yr',p.naplan_yr||'');sv('m_naplan_prev_testyear',p.naplan_testyear||'');
+    sv('m_prev_nr',p.nr);sv('m_prev_nn',p.nn);sv('m_prev_patr',p.patr);sv('m_prev_patm',p.patm);
+    sv('m_prev_etj',p.etj);sv('m_prev_mtj',p.mtj);
+  } else {
+    ['m_name','m_form','m_sch','m_patr_a','m_patr_g','m_nr_a','m_nr_g','m_etj_a','m_etj_g',
+     'm_patm_a','m_patm_g','m_nn_a','m_nn_g','m_mtj_a','m_mtj_g',
+     'm_nw_a','m_nw_g','m_naplan_prev_yr','m_naplan_prev_testyear','m_prev_nr','m_prev_nn','m_prev_patr','m_prev_patm','m_prev_etj','m_prev_mtj'].forEach(function(id){var el=document.getElementById(id);if(el)el.value='';}); 
+  }
+  document.querySelectorAll('.modal-tab').forEach(function(b){b.classList.remove('active');});
+  document.querySelectorAll('.modal-tab-panel').forEach(function(p2){p2.classList.remove('active');});
+  document.querySelectorAll('.modal-tab')[0].classList.add('active');
+  document.getElementById('mtab-current').classList.add('active');
+  document.getElementById('modal-overlay').classList.add('open');
+  setTimeout(function(){document.getElementById('m_name').focus();},100);
+}
+function editStudent(id){var s=STUDENTS.find(function(x){return x.id===id;});if(s)openModal(s);}
+function closeModal(){document.getElementById('modal-overlay').classList.remove('open');}
+function saveStudent(){
+  var name=document.getElementById('m_name').value.trim();
+  if(!name){alert('Please enter a student name.');return;}
+  function nv(id){var v=document.getElementById(id).value;return(v===''||v===null||isNaN(parseFloat(v)))?null:parseFloat(v);}
+  function iv(id){var v=document.getElementById(id).value;return(v===''||v===null)?null:parseInt(v);}
+  var stu={
+    name:name,form:document.getElementById('m_form').value.trim(),
+    yr:parseInt(document.getElementById('m_yr').value),sch:document.getElementById('m_sch').value.trim(),
+    patr:{a:nv('m_patr_a'),g:nv('m_patr_g')},nr:{a:nv('m_nr_a'),g:nv('m_nr_g')},
+    nw:{a:document.getElementById('m_nw_a')?document.getElementById('m_nw_a').value.trim()||null:null,g:nv('m_nw_g')},
+    etj:{a:nv('m_etj_a'),g:nv('m_etj_g')},patm:{a:nv('m_patm_a'),g:nv('m_patm_g')},
+    nn:{a:nv('m_nn_a'),g:nv('m_nn_g')},mtj:{a:nv('m_mtj_a'),g:nv('m_mtj_g')},
+    prev:{patr:nv('m_prev_patr'),patm:nv('m_prev_patm'),nr:nv('m_prev_nr'),nn:nv('m_prev_nn'),
+      etj:nv('m_prev_etj'),mtj:nv('m_prev_mtj'),naplan_yr:iv('m_naplan_prev_yr')||null,naplan_testyear:iv('m_naplan_prev_testyear')||null}
+  };
+  var eid=document.getElementById('modal-id').value;
+  if(eid){var idx=STUDENTS.findIndex(function(s){return s.id===parseInt(eid);});if(idx>-1){stu.id=parseInt(eid);STUDENTS[idx]=stu;}}
+  else{stu.id=Date.now();STUDENTS.push(stu);}
+  persist();closeModal();initFilters();renderData();
+  if(eid&&selId===parseInt(eid)){setTimeout(function(){selStu(parseInt(eid));},100);}
+  toast(eid?'Student updated':'Student added');
+}
+document.getElementById('modal-overlay').addEventListener('click',function(e){if(e.target===this)closeModal();});
+
+// =====================================================================
+// CSV MAPPER
+// =====================================================================
+var CSV_HEADER='Name,Form,Year Level,School,PAT-R Ach,NAPLAN-R Ach,NAPLAN-W Ach,Eng TJ Ach,PAT-M Ach,NAPLAN-N Ach,Maths TJ Ach,Prev NAPLAN Yr Level,Prev NAPLAN Test Year,Prev NAPLAN Reading,Prev NAPLAN Numeracy,Prev PAT-R,Prev PAT-M,Prev Eng TJ,Prev Maths TJ';
+
+var FIELDS=[
+  {key:'name',label:'Student name',req:true,type:'str',hint:'Required'},
+  {key:'form',label:'Form / class',req:false,type:'str',hint:'e.g. 5A'},
+  {key:'yr',label:'Year level',req:false,type:'int',hint:'e.g. 5'},
+  {key:'sch',label:'School / campus',req:false,type:'str',hint:'e.g. Riverside PS'},
+  {key:'patr_a',label:'PAT-R Achievement',req:false,type:'flt',hint:'Scale score',sec:'lit'},
+  {key:'nr_a',label:'NAPLAN Reading Ach',req:false,type:'flt',hint:'Score or label',sec:'lit'},
+  {key:'nw_a',label:'NAPLAN Writing Ach',req:false,type:'str',hint:'Score or label',sec:'lit'},
+  {key:'nw_g',label:'NAPLAN Writing Growth',req:false,type:'flt',hint:'Delta',sec:'lit'},
+  {key:'etj_a',label:'English TJ Achievement',req:false,type:'flt',hint:'VC Level',sec:'lit'},
+  {key:'patm_a',label:'PAT-M Achievement',req:false,type:'flt',hint:'Scale score',sec:'num'},
+  {key:'nn_a',label:'NAPLAN Numeracy Ach',req:false,type:'flt',hint:'Score',sec:'num'},
+  {key:'mtj_a',label:'Maths TJ Achievement',req:false,type:'flt',hint:'VC Level',sec:'num'},
+  {key:'naplan_prev_yr',label:'Prev NAPLAN year level',req:false,type:'int',hint:'e.g. 3',sec:'prev'},
+  {key:'naplan_testyear',label:'Prev NAPLAN test year',req:false,type:'int',hint:'e.g. 2023',sec:'prev'},
+  {key:'prev_nr',label:'Prev NAPLAN Reading score',req:false,type:'flt',hint:'Score 2 yrs ago',sec:'prev'},
+  {key:'prev_nn',label:'Prev NAPLAN Numeracy score',req:false,type:'flt',hint:'Score 2 yrs ago',sec:'prev'},
+  {key:'prev_patr',label:'Prev PAT-R score',req:false,type:'flt',hint:'Previous scale score',sec:'prev'},
+  {key:'prev_patm',label:'Prev PAT-M score',req:false,type:'flt',hint:'Previous scale score',sec:'prev'},
+  {key:'prev_etj',label:'Prev English TJ',req:false,type:'flt',hint:'Previous VC Level',sec:'prev'},
+  {key:'prev_mtj',label:'Prev Maths TJ',req:false,type:'flt',hint:'Previous VC Level',sec:'prev'},
+];
+
+var KEYWORDS={
+  name:['student name','full name','legal name','name'],
+  form:['form class','homeroom','home room','form','class'],
+  yr:['year level','year group','year','grade'],
+  sch:['school name','campus','school','site'],
+  patr_a:['pat-r ach','pat-r score','pat-r scale','pat reading ach','patr ach','pat-r'],
+  nr_a:['naplan reading ach','naplan-r ach','naplan read ach','naplan reading score','naplan reading'],
+  etj_a:['english tj ach','english teacher','english vc','eng tj ach','etj ach','english tj','eng tj'],
+  patm_a:['pat-m ach','pat-m score','pat-m scale','pat maths ach','patm ach','pat-m'],
+  nn_a:['naplan numeracy ach','naplan-n ach','naplan num ach','naplan numeracy score','naplan numeracy'],
+  mtj_a:['maths tj ach','maths teacher','maths vc','mtj ach','maths tj','math tj'],
+  naplan_prev_yr:['prev naplan yr','prev naplan year level','previous naplan year','naplan prev year'],
+  naplan_testyear:['prev naplan test year','naplan test year','previous test year','naplan year tested'],
+  prev_nr:['prev naplan reading','previous naplan reading','naplan reading prev','yr3 reading','year 3 reading'],
+  prev_nn:['prev naplan numeracy','previous naplan numeracy','naplan numeracy prev','yr3 numeracy','year 3 numeracy'],
+  prev_patr:['prev pat-r','previous pat-r','pat-r prev','pat-r previous','prev pat reading','prior pat-r'],
+  prev_patm:['prev pat-m','previous pat-m','pat-m prev','pat-m previous','prev pat maths','prior pat-m'],
+  prev_etj:['prev english tj','previous english tj','english tj prev','prev etj','prior english tj'],
+  prev_mtj:['prev maths tj','previous maths tj','maths tj prev','prev mtj','prior maths tj'],
+};
+
+var mapperCSVLines=[],mapperHeaders=[],mapperFilename='',mapperMode='add';
+
+function openMapper(e){
+  var file=e.target.files[0];if(!file)return;
+  mapperFilename=file.name;
+  var reader=new FileReader();
+  reader.onload=function(ev){
+    mapperCSVLines=ev.target.result.split(/\r?\n/).filter(function(l){return l.trim();});
+    if(mapperCSVLines.length<2){toast('CSV must have a header row and at least one data row');return;}
+    mapperHeaders=parseCSVRow(mapperCSVLines[0]);
+    e.target.value='';buildMapperUI();
+    document.getElementById('mapper-overlay').classList.add('open');
+  };
+  reader.readAsText(file);
+}
+function parseCSVRow(row){
+  var result=[],cur='',inQ=false;
+  for(var i=0;i<row.length;i++){var ch=row[i];if(ch==='"'){inQ=!inQ;}else if(ch===','&&!inQ){result.push(cur.trim());cur='';}else{cur+=ch;}}
+  result.push(cur.trim());return result;
+}
+function autoDetect(key,headers){
+  var kws=KEYWORDS[key]||[];
+  var hl=headers.map(function(h){return h.toLowerCase().replace(/[_\-]/g,' ').trim();});
+  for(var k=0;k<kws.length;k++){for(var h=0;h<hl.length;h++){if(hl[h]===kws[k]||hl[h].indexOf(kws[k])>-1)return h;}}
+  return -1;
+}
+function loadSavedMapping(){try{var s=localStorage.getItem('lnd_mapping2');return s?JSON.parse(s):{};}catch(e){return{};}}
+function saveMapping(map){try{localStorage.setItem('lnd_mapping2',JSON.stringify(map));}catch(e){}}
+
+function buildMapperUI(){
+  var saved=loadSavedMapping();
+  document.getElementById('mapper-filename').textContent=mapperFilename;
+  var dataRows=mapperCSVLines.length-1;
+  document.getElementById('mapper-source-info').innerHTML='<strong>'+mapperFilename+'</strong> &mdash; '+mapperHeaders.length+' columns, '+dataRows+' data rows.<br><span style="color:#94A3B8;font-size:11px;">Headers: '+mapperHeaders.join(', ')+'</span>';
+  var noOpt='<option value="">\u2014 not in this file \u2014</option>';
+  var opts=noOpt+mapperHeaders.map(function(h,i){return'<option value="'+i+'">'+h+'</option>';}).join('');
+  var rows='';var lastSec='';
+  FIELDS.forEach(function(f){
+    if(f.sec&&f.sec!==lastSec){
+      var lbl={lit:'LITERACY \u2014 CURRENT',num:'NUMERACY \u2014 CURRENT',prev:'PREVIOUS DATA (for growth)'}[f.sec]||f.sec.toUpperCase();
+      rows+='<tr><td colspan="3" class="map-sec '+f.sec+'">'+lbl+'</td></tr>';
+      lastSec=f.sec;
+    }
+    var detected=-1;var savedH=saved[f.key];
+    if(savedH!==undefined){var idx=mapperHeaders.indexOf(savedH);if(idx>-1)detected=idx;}
+    var isAuto=false;
+    if(detected===-1){detected=autoDetect(f.key,mapperHeaders);isAuto=detected>-1;}
+    rows+='<tr>'+
+      '<td><span style="font-size:12px;font-weight:500;color:#0F172A;">'+f.label+(f.req?'<span style="color:#DC2626;margin-left:2px;">*</span>':'')+'</span>'+
+        '<span style="font-size:10px;color:#94A3B8;display:block;margin-top:1px;">'+f.hint+'</span></td>'+
+      '<td><select id="map_'+f.key+'" class="'+(detected>-1?'auto':'')+'" onchange="onMapChange(\''+f.key+'\',this);updatePreview()">'+opts+'</select></td>'+
+      '<td style="text-align:center;font-size:13px;">'+(isAuto?'<span style="color:#16A34A;">\u2713</span>':detected>-1?'<span style="color:#60A5FA;">\u21a9</span>':'<span style="color:#E2E8F0;">\u2014</span>')+'</td>'+
+    '</tr>';
+    if(detected>-1){(function(key,val){setTimeout(function(){var el=document.getElementById('map_'+key);if(el)el.value=val;},0);})(f.key,detected);}
+  });
+  document.getElementById('map-rows').innerHTML=rows;
+  mapperMode='add';
+  document.querySelectorAll('.mode-btn').forEach(function(b){b.classList.remove('active');});
+  document.getElementById('mode-add').classList.add('active');
+  setTimeout(updatePreview,60);
+}
+function onMapChange(key,sel){
+  sel.className=sel.value!==''?'auto':'';
+  var sm=loadSavedMapping();
+  if(sel.value!=='')sm[key]=mapperHeaders[parseInt(sel.value)];else delete sm[key];
+  saveMapping(sm);
+}
+function setMode(m,btn){mapperMode=m;document.querySelectorAll('.mode-btn').forEach(function(b){b.classList.remove('active');});btn.classList.add('active');}
+function getCurrentMapping(){var m={};FIELDS.forEach(function(f){var el=document.getElementById('map_'+f.key);m[f.key]=el&&el.value!==''?parseInt(el.value):-1;});return m;}
+
+function parseRow(cols,mapping){
+  function sv(key){var i=mapping[key];return(i>-1&&cols[i]!==undefined)?cols[i].trim():'';}
+  function nv(key){var v=sv(key);return(v===''||isNaN(parseFloat(v)))?null:parseFloat(v);}
+  function iv(key){var v=sv(key);return(v===''||isNaN(parseInt(v)))?null:parseInt(v);}
+  return{name:sv('name'),form:sv('form'),yr:iv('yr')||5,sch:sv('sch'),
+    patr:{a:nv('patr_a'),g:null},nr:{a:nv('nr_a'),g:null},nw:{a:sv('nw_a')||null,g:nv('nw_g')},etj:{a:nv('etj_a'),g:null},
+    patm:{a:nv('patm_a'),g:null},nn:{a:nv('nn_a'),g:null},mtj:{a:nv('mtj_a'),g:null},
+    prev:{patr:nv('prev_patr'),patm:nv('prev_patm'),nr:nv('prev_nr'),nn:nv('prev_nn'),
+      etj:nv('prev_etj'),mtj:nv('prev_mtj'),naplan_yr:iv('naplan_prev_yr'),naplan_testyear:iv('naplan_testyear')}};
+}
+function updatePreview(){
+  var mapping=getCurrentMapping();
+  var activeCols=['name','form','yr','sch','patr_a','nr_a','patm_a','prev_patr','prev_nr'];
+  var colLabels={name:'Name',form:'Form',yr:'Year',sch:'School',patr_a:'PAT-R',nr_a:'NAPLAN-R',patm_a:'PAT-M',prev_patr:'Prev PAT-R',prev_nr:'Prev NAPLAN-R'};
+  var shown=activeCols.filter(function(k){return mapping[k]>-1;});
+  if(!shown.length){document.getElementById('preview-table').innerHTML='<tr><td style="color:#CBD5E1;font-size:11px;padding:8px;">Map at least one column to see a preview</td></tr>';return;}
+  var thead='<thead><tr>'+shown.map(function(k){return'<th>'+colLabels[k]+'</th>';}).join('')+'</tr></thead>';
+  var tbody='<tbody>'+mapperCSVLines.slice(1,4).map(function(line){
+    var cols=parseCSVRow(line);var s=parseRow(cols,mapping);
+    return'<tr>'+shown.map(function(k){
+      var v=k==='name'?s.name:k==='form'?s.form:k==='yr'?s.yr:k==='sch'?s.sch:k==='patr_a'?s.patr.a:k==='nr_a'?s.nr.a:k==='patm_a'?s.patm.a:k==='prev_patr'?s.prev.patr:k==='prev_nr'?s.prev.nr:null;
+      return'<td>'+(v!==null&&v!==''?v:'<span style="color:#CBD5E1;">\u2014</span>')+'</td>';
+    }).join('')+'</tr>';
+  }).join('')+'</tbody>';
+  document.getElementById('preview-table').innerHTML=thead+tbody;
+  var total=mapperCSVLines.length-1;
+  document.getElementById('mapper-count').innerHTML='<strong>'+total+'</strong> student'+(total!==1?'s':'')+' ready to import';
+}
+function runImport(){
+  var mapping=getCurrentMapping();
+  if(mapping.name===-1){toast('Please map the Student name column');return;}
+  if(mapperMode==='overwrite'){if(!confirm('Clear all existing data and replace with import?'))return;STUDENTS=[];}
+  var count=0,updated=0;
+  for(var i=1;i<mapperCSVLines.length;i++){
+    var cols=parseCSVRow(mapperCSVLines[i]);var s=parseRow(cols,mapping);if(!s.name)continue;
+    s.id=Date.now()+i;
+    if(mapperMode==='replace'){var ex=STUDENTS.findIndex(function(x){return x.name.toLowerCase()===s.name.toLowerCase();});if(ex>-1){s.id=STUDENTS[ex].id;STUDENTS[ex]=s;updated++;continue;}}
+    STUDENTS.push(s);count++;
+  }
+  persist();closeMapper();initFilters();renderData();
+  var msg=count+' added';if(updated)msg+=', '+updated+' updated';
+  toast(msg+' \u2014 '+STUDENTS.length+' total');
+}
+function closeMapper(){document.getElementById('mapper-overlay').classList.remove('open');mapperCSVLines=[];mapperHeaders=[];}
+document.getElementById('mapper-overlay').addEventListener('click',function(e){if(e.target===this)closeMapper();});
+
+function downloadTemplate(){
+  var ex='Amelia Chen,5A,5,Riverside PS,118,495,5,115,510,6,3,2023,408,415,109,108,4,5';
+  var blob=new Blob([CSV_HEADER+'\n'+ex],{type:'text/csv'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='student_data_template.csv';a.click();
+}
+function exportCSV(){
+  var data=getFiltered();if(!data.length){toast('No data to export');return;}
+  var rows=data.map(function(s){
+    function v(x){return x!==null&&x!==undefined?x:'';}var p=s.prev||{};
+    return[s.name,s.form,s.yr,s.sch,v(s.patr.a),v(s.nr.a),v(s.nw?s.nw.a:null),v(s.etj.a),v(s.patm.a),v(s.nn.a),v(s.mtj.a),v(p.naplan_yr),v(p.naplan_testyear),v(p.nr),v(p.nn),v(p.patr),v(p.patm),v(p.etj),v(p.mtj)].join(',');
+  });
+  var blob=new Blob([CSV_HEADER+'\n'+rows.join('\n')],{type:'text/csv'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='student_export.csv';a.click();
+}
+function clearData(){STUDENTS=[];persist();selId=null;document.getElementById('dpanel').style.display='none';initFilters();renderData();toast('All student data cleared');}
+
+// =====================================================================
+// TAB SWITCHING
+// =====================================================================
+function showTab(name,btn){
+  document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.remove('active');});
+  document.querySelectorAll('.tab-btn').forEach(function(b){b.classList.remove('active');});
+  document.getElementById('tab-'+name).classList.add('active');btn.classList.add('active');
+  if(name==='charts')renderCharts();
+  if(name==='growth')renderGrowth();
+}
+
+// =====================================================================
+// TOAST
+// =====================================================================
+var nasMode=false;
+
+function toggleNAS(btn){
+  nasMode=!nasMode;
+  btn.classList.toggle('on',nasMode);
+  btn.style.background=nasMode?'#FF4000':'';
+  btn.style.color=nasMode?'#fff':'';
+  btn.style.borderColor=nasMode?'#FF4000':'';
+  renderData();
+}
+function toggleHeatmap(btn){
+  var tbl=document.getElementById('tbl');
+  if(!tbl)tbl=document.querySelector('#tab-data table');
+  if(!tbl)return;
+  var on=tbl.classList.toggle('hm-mode');
+  btn.classList.toggle('on',on);
+  btn.textContent=on?'Show numbers':'Colours only';
+}
+var toastTimer;
+function toast(msg){var el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(function(){el.classList.remove('show');},2500);}
+
+// =====================================================================
+// INIT
+// =====================================================================
+document.getElementById('fNm').addEventListener('input',renderData);
+loadSettings();initFilters();renderData();
+</script>
+<div id="float-key" style="position:fixed;bottom:18px;right:18px;background:#fff;border:1px solid #E2E8F0;border-radius:10px;padding:8px 12px;box-shadow:0 4px 16px rgba(0,0,0,0.1);z-index:50;font-size:11px;display:flex;flex-direction:column;gap:5px;">
+  <div style="font-size:10px;color:#94A3B8;font-weight:600;letter-spacing:0.04em;margin-bottom:2px;">COLOUR KEY</div>
+  <div style="display:flex;gap:6px;align-items:center;"><span class="rag-exc" style="padding:1px 7px;font-size:11px;">&#9733;</span> <span style="color:#334155;">Exceeding — above 75th %ile</span></div>
+  <div style="display:flex;gap:6px;align-items:center;"><span class="rag-g" style="padding:1px 7px;font-size:11px;">S</span> <span style="color:#334155;">Strong — 25th–75th %ile</span></div>
+  <div style="display:flex;gap:6px;align-items:center;"><span class="rag-a" style="padding:1px 7px;font-size:11px;">D</span> <span style="color:#334155;">Developing — 5th–25th %ile</span></div>
+  <div style="display:flex;gap:6px;align-items:center;"><span class="rag-r" style="padding:1px 7px;font-size:11px;">!</span> <span style="color:#334155;">NAS — below 5th %ile</span></div>
+  <div style="font-size:10px;color:#94A3B8;margin-top:3px;border-top:1px solid #F1F5F9;padding-top:4px;">Click any row for detail</div>
+</div>
+</body>
+</html>
