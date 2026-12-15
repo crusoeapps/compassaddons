@@ -99,12 +99,14 @@
   function err()  { console.error.apply(console, ['[LNDashLive]'].concat([].slice.call(arguments))); }
 
   var ONLY_EN_MA = true;          // discover only English/Maths classes (Years 7-10)
-  var MAX_CONCURRENT_START = 8;   // parallel Compass requests; halves on HTTP 429/5xx
+  var START_CONCURRENT = 4;       // parallel Compass requests start here (what the dashboard always used)...
+  var MAX_CONCURRENT = 8;         // ...creep up to this after a run of successes, and halve on HTTP 429/5xx
   var MIN_CONCURRENT = 2;
-  var USER_CHUNK = 150;           // unique students per roster / results request
-  var MIN_SPLIT = 25;             // a refused batch is split in halves down to this size
+  var USER_CHUNK = 40;            // unique students per roster / results request (about one class)
+  var MIN_SPLIT = 1;              // a refused batch is split in halves, down to single students
+  var SPLIT_BUDGET = 40;          // most splits per load, so a systemic failure cannot snowball
   var CLASS_CACHE_MS = 60 * 60 * 1000;
-  var maxConcurrent = MAX_CONCURRENT_START;
+  var maxConcurrent = START_CONCURRENT;
   var okStreak = 0;
   var queue = [];
   var runningCount = 0;
@@ -141,12 +143,12 @@
     function tryOnce() {
       attempt++;
       return fn().then(function (r) {
-        if (maxConcurrent < MAX_CONCURRENT_START && ++okStreak >= 10) { okStreak = 0; maxConcurrent++; }   // creep back up
+        if (maxConcurrent < MAX_CONCURRENT && ++okStreak >= 8) { okStreak = 0; maxConcurrent++; }   // creep up
         return r;
       }).catch(function (e) {
-        if (attempt >= maxAttempts) { err(label, 'failed after', attempt, 'attempts'); throw e; }
         var pushback = e && (e.status === 429 || e.status >= 500);
         if (pushback) { okStreak = 0; maxConcurrent = Math.max(MIN_CONCURRENT, Math.ceil(maxConcurrent / 2)); }   // ease off Compass
+        if (attempt >= maxAttempts) { err(label, 'failed after', attempt, 'attempts'); throw e; }
         var delay = (pushback ? 1000 : 300) * Math.pow(2, attempt - 1);
         warn(label, 'retry', attempt, 'in', delay, 'ms');
         return new Promise(function (res) { setTimeout(res, delay); }).then(tryOnce);
@@ -333,14 +335,23 @@
   // ---------------------------------------------------------------------------
   function pad3(n) { return ('000' + n).slice(-3); }
   function byKey(list) { return list.slice().sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; }); }
-  function chunkedCall(callFn, ids, key, onOk, onFail) {
-    return queueTask(function () { return callFn(ids, ids.length > MIN_SPLIT ? 1 : 3); }, true).then(function (resp) { onOk(resp, key); }, function (e) {
-      if (ids.length > MIN_SPLIT) {
+  // One request for a batch of students. If it fails, bisect it so a single bad id (or an
+  // oversized batch) only costs that id, not the whole batch. budget.n caps the splits.
+  // After GIVE_UP failures with no success at all, stop sending more: Compass is refusing everything.
+  var GIVE_UP = 6;
+  function chunkedCall(callFn, ids, key, onOk, onFail, budget) {
+    return queueTask(function () {
+      if (budget.ok === 0 && budget.fail >= GIVE_UP) return Promise.reject(new Error('skipped after repeated failures'));
+      return callFn(ids, ids.length > MIN_SPLIT ? 1 : 2);
+    }, true).then(function (resp) { budget.ok++; onOk(resp, key); }, function (e) {
+      budget.fail++;
+      if (ids.length > MIN_SPLIT && budget.n > 0 && !(budget.ok === 0 && budget.fail >= GIVE_UP)) {
+        budget.n--;
         var h = Math.ceil(ids.length / 2);
-        return Promise.all([chunkedCall(callFn, ids.slice(0, h), key + '0', onOk, onFail),
-                            chunkedCall(callFn, ids.slice(h), key + '1', onOk, onFail)]);
+        return Promise.all([chunkedCall(callFn, ids.slice(0, h), key + '0', onOk, onFail, budget),
+                            chunkedCall(callFn, ids.slice(h), key + '1', onOk, onFail, budget)]);
       }
-      onFail(e);
+      onFail(e, ids.length);
     });
   }
 
@@ -348,7 +359,7 @@
     var patIds = c.patNaplanCycleIds;
     var raw = { key: c.tjCycleId + '|' + patIds.join(','), classes: [], enrolRows: [], lineResps: [], cycleResps: [],
                 tjByClass: [], failures: [], complete: false, loadedAt: 0, metrics: null };
-    maxConcurrent = MAX_CONCURRENT_START;
+    maxConcurrent = START_CONCURRENT;
     if (prefetch && prefetch.tj === String(c.tjCycleId)) { metrics.phases = {}; metrics.marks = {}; }   // keep the prefetch's request counts
     else resetMetrics();
     phaseStart('total');
@@ -358,17 +369,17 @@
       phaseEnd('discovery');
       raw.classes = classes;
       if (statusCb) statusCb(0, classes.length);
-      var seen = {}, pending = [], chunkNo = 0, chunkJobs = [], done = 0;
+      var seen = {}, pending = [], chunkNo = 0, chunkJobs = [], done = 0, budget = { n: SPLIT_BUDGET, ok: 0, fail: 0 }, patBudget = { n: SPLIT_BUDGET, ok: 0, fail: 0 };
       function launchChunk(ids) {
         var k = pad3(chunkNo++);
         if (!metrics.marks.results) phaseStart('results');
         chunkJobs.push(chunkedCall(getUserResultLines, ids, k,
           function (resp, key) { raw.lineResps.push({ k: key, resp: resp }); progressed(); },
-          function (e) { raw.failures.push({ type: 'roster', activityCode: '(student batch)', error: e }); }));
+          function (e, n) { raw.failures.push({ type: 'roster', activityCode: '(' + n + ' students)', error: e }); }, budget));
         if (patIds.length) {
           chunkJobs.push(chunkedCall(function (u, att) { return getCyclesByCycleIds(patIds, u, att); }, ids, k,
             function (resp, key) { raw.cycleResps.push({ k: key, resp: resp }); progressed(); },
-            function (e) { raw.failures.push({ type: 'pat_naplan', activityCode: '(student batch)', error: e }); }));
+            function (e, n) { raw.failures.push({ type: 'pat_naplan', activityCode: '(' + n + ' students)', error: e }); }, patBudget));
         }
       }
       function flush(final) {
@@ -898,7 +909,7 @@
     out.result.fromMemory = fromMemory;
     lastLoadedAt = raw.loadedAt;
     updateAge();
-    setStatus(out.arr.length + ' students loaded' + (out.result.failures.length ? ' (' + out.result.failures.length + ' errors -- see console)' : ''));
+    setStatus(out.arr.length + ' students loaded' + (out.result.failures.length ? ' (' + out.result.failures.length + ' errors -- see "Error reasons" below)' : ''));
     showInfo('What loaded from Compass', loadSummary(out.arr, out.result), sourcesCsv(out.arr));
   }
 
@@ -946,6 +957,18 @@
     }).then(function () { pulling = false; setBusy(false); });
   }
 
+  // Why requests failed, as counts only: HTTP status or a short message with the URL and digits removed.
+  function failureReasons(failures) {
+    var g = {};
+    failures.forEach(function (f) {
+      var e = f.error, m;
+      if (e && e.status) m = 'HTTP ' + e.status;
+      else m = (e && e.message ? String(e.message) : 'unknown').replace(/https?:\/\/\S+|\/Services\/\S+/g, '').replace(/[0-9]+/g, '#').slice(0, 70).trim() || 'unknown';
+      var k = f.type + ': ' + m;
+      g[k] = (g[k] || 0) + 1;
+    });
+    return Object.keys(g).sort(function (a, b) { return g[b] - g[a]; }).map(function (k) { return k + ' x' + g[k]; });
+  }
   var PAT_FIELDS = [{ key: 'patr', label: 'PAT-R' }, { key: 'nr', label: 'NAPLAN Reading' }, { key: 'nw', label: 'NAPLAN Writing' },
                     { key: 'patm', label: 'PAT Maths' }, { key: 'nn', label: 'NAPLAN Numeracy' }];
   function sourcesCsv(studentsArray) {
@@ -970,6 +993,7 @@
       'PAT/NAPLAN -- PAT-R ' + count('patr') + ', PAT Maths ' + count('patm') + ', NAPLAN Reading ' + count('nr') + ', Writing ' + count('nw') + ', Numeracy ' + count('nn'),
       'Class errors: ' + result.failures.length + (result.failures.length ? ' (see console)' : '')
     ];
+    if (result.failures.length) lines.push('Error reasons -- ' + failureReasons(result.failures).join(' | '));
     lines.push('PAT/NAPLAN mode: ' + (patMode === 'recent' ? 'Most recent result per student (cited below)' : 'All selected cycles'));
     PAT_FIELDS.forEach(function (f) {
       var tally = {};

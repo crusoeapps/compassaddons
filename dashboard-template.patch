@@ -1,0 +1,116 @@
+--- a/index.html	2026-12-15 11:26:07.415858964 +0000
++++ b/index.html	2026-12-15 11:26:07.417152646 +0000
+@@ -39,6 +39,10 @@
+ .rc-r{background:#FF4000;color:#FFFFFF;}
+ .rc-u{background:#F1F5F9;color:#64748B;font-style:italic;font-size:10px;}
+ .rc-n{color:#CBD5E1;font-size:11px;}
++.rc-miss{color:#B45309;font-size:11px;background:#FFFBEB;border:1px dashed #F59E0B;}
++.rc-bad{background:#FEF3C7;color:#92400E;font-size:12px;font-weight:700;border:2px solid #F59E0B;}
++.rag-miss{background:#FFFBEB;color:#B45309;border:1px dashed #F59E0B;border-radius:4px;padding:1px 7px;font-size:12px;display:inline-block;}
++.rag-bad{background:#FEF3C7;color:#92400E;border:2px solid #F59E0B;border-radius:4px;padding:0 6px;font-size:12px;font-weight:700;display:inline-block;}
+ .srow:hover .rc-exc{background:#003377;}
+ .srow:hover .rc-g{background:#77BBDD;}
+ .srow:hover .rc-a{background:#DDCC77;}
+@@ -385,7 +389,7 @@
+       <div class="row-footer">
+         <span id="rowCount"></span>
+         <div style="display:flex;gap:8px;">
+-          <span style="font-size:11px;color:#CBD5E1;align-self:center;">&#128312; = calculated from previous data</span>
++          <span style="font-size:11px;color:#CBD5E1;align-self:center;">&#128312; = calculated from previous data &nbsp;<span class="rag-miss">&mdash;</span> no data &nbsp;<span class="rag-bad">!</span> check value</span>
+           <button class="btn btn-sm" onclick="exportCSV()">Export CSV</button>
+         </div>
+       </div>
+@@ -1010,12 +1014,29 @@
+ var B2='border-left:2px solid #E2E8F0;';var B1='border-left:1px solid #F1F5F9;';
+ var selId=null;
+ 
+-function ac(v,cls,bl,showText){
+-  if(v===null||v===undefined||!cls){
++function dataFlag(v,cls,rng,bad){
++  if(bad)return'bad';
++  if(v===null||v===undefined||v==='')return'miss';
++  if(!cls)return'bad';
++  if(rng){var n=Number(v);if(isNaN(n)||n<rng[0]||n>rng[1])return'bad';}
++  return null;
++}
++function escA(t){return String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
++function ac(v,cls,bl,showText,src,rng,bad,key){
++  var fl=dataFlag(v,cls,rng,bad);
++  if(fl==='miss'&&!key){
+     return'<td class="t-ach" style="'+(bl||'')+'"><span class="t-na">—</span></td>';
+   }
++  if(fl==='miss'){
++    return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-miss" title="No data">\u2014</div></td>';
++  }
++  if(fl==='bad'){
++    var why=(v===null||v===undefined||v==='')?'could not be read from Compass':escA(v)+(cls?' is outside the expected range':' is not a recognised value');
++    return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-bad" title="Check value: '+why+'">!</div></td>';
++  }
+   var tipText=String(v);
+   if(cls==='u')tipText='Unknown level - check source';
++  if(src)tipText+=' \u2014 '+String(src).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+   var label=showText?abbrevNAPLAN(v):'';
+   return'<td class="t-ach" style="padding:0;'+(bl||'')+'"><div class="rc rc-'+cls+'" title="'+tipText+'">'+label+'</div></td>';
+ }
+@@ -1035,15 +1056,15 @@
+   return'<tr class="srow'+(selId===s.id?' sel':'')+'" onclick="selStu('+s.id+')" data-id="'+s.id+'">'+
+     '<td class="t-name">'+s.name+'</td>'+
+     '<td class="t-form">'+s.form+'</td>'+
+-    ac(s.patr.a,r.pRA,B2)+gc(r.pRgr,r.pRG?'gw-'+r.pRG:null,'')+
+-    ac(s.nr.a,r.nRA,B1)+gc(r.nRgr,r.nRG?'gw-'+r.nRG:null,'',true)+
+-    ac(s.nw?s.nw.a:null,r.nWA,B1)+'<td class="t-grow" style="'+B1+'"><span class="t-na">\u2014</span></td>'+
+-    ac(s.etj.a,r.eTA,B1,true)+
++    ac(s.patr.a,r.pRA,B2,false,s.patr.src,[20,200],s.patr.bad,true)+gc(r.pRgr,r.pRG?'gw-'+r.pRG:null,'')+
++    ac(s.nr.a,r.nRA,B1,false,s.nr.src,null,s.nr.bad,true)+gc(r.nRgr,r.nRG?'gw-'+r.nRG:null,'',true)+
++    ac(s.nw?s.nw.a:null,r.nWA,B1,false,s.nw?s.nw.src:null,null,s.nw&&s.nw.bad)+'<td class="t-grow" style="'+B1+'"><span class="t-na">\u2014</span></td>'+
++    ac(s.etj.a,r.eTA,B1,true,null,null,null,true)+
+     ac(s.etjw?s.etjw.a:null,r.eTWA,B1,true)+
+     ac(s.etjsl?s.etjsl.a:null,r.eTSLA,B1,true)+gc(r.eTgr,r.eTG?'gw-'+r.eTG:null,'')+
+-    ac(s.patm.a,r.pMA,B2)+gc(r.pMgr,r.pMG?'gw-'+r.pMG:null,'')+
+-    ac(s.nn.a,r.nNA,B1)+gc(r.nNgr,r.nNG?'gw-'+r.nNG:null,'',true)+
+-    ac(s.mtj.a,r.mTA,B1,true)+gc(r.mTgr,r.mTG?'gw-'+r.mTG:null,'')+
++    ac(s.patm.a,r.pMA,B2,false,s.patm.src,[20,200],s.patm.bad,true)+gc(r.pMgr,r.pMG?'gw-'+r.pMG:null,'')+
++    ac(s.nn.a,r.nNA,B1,false,s.nn.src,null,s.nn.bad,true)+gc(r.nNgr,r.nNG?'gw-'+r.nNG:null,'',true)+
++    ac(s.mtj.a,r.mTA,B1,true,null,null,null,true)+gc(r.mTgr,r.mTG?'gw-'+r.mTG:null,'')+
+   '</tr>';
+ }
+ 
+@@ -1125,8 +1146,10 @@
+   var ini=s.name.split(' ').map(function(n){return n[0];}).join('');
+   var p=s.prev||{};
+ 
+-  function detRow(lbl,cur,curCls,prevVal,gInfo,isNaplan){
+-    var curH=cur!==null&&cur!==undefined?'<span class="rag-'+(curCls||'a')+'">'+cur+'</span>':'<span style="color:#CBD5E1;font-size:12px;">\u2014</span>';
++  function detRow(lbl,cur,curCls,prevVal,gInfo,isNaplan,src,rng,bad,key){
++    var fl=dataFlag(cur,curCls,rng,bad);
++    var curH=fl==='miss'&&!key?'<span style="color:#CBD5E1;font-size:12px;">\u2014</span>':fl==='miss'?'<span class="rag-miss" title="No data">\u2014</span>':fl==='bad'?'<span class="rag-bad" title="Check value">'+((cur===null||cur===undefined||cur==='')?'?':escA(cur))+' !</span>':'<span class="rag-'+(curCls||'a')+'">'+cur+'</span>';
++    if(src&&fl===null)curH+='<div style="font-size:10px;color:#94A3B8;margin-top:2px;white-space:nowrap;">'+String(src).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</div>';
+     var prevH=prevVal!==null&&prevVal!==undefined?'<span class="rag-b">'+prevVal+'</span>':'<span style="color:#CBD5E1;font-size:12px;">\u2014</span>';
+     var gv=gInfo?gInfo.g:null;var gc2='\u2014';
+     if(gv!==null){
+@@ -1158,9 +1181,9 @@
+           '<th style="font-size:11px;font-weight:500;color:#7C3AED;padding-bottom:8px;padding-left:10px;">Previous</th>'+
+           '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Growth</th>'+
+         '</tr></thead><tbody>'+
+-          detRow('PAT-R',s.patr.a,r.pRA,p.patr,gr.patr,false)+
+-          detRow('NAPLAN Reading',s.nr.a,r.nRA,p.nr,gr.nr,true)+
+-          detRow('English TJ',s.etj.a,r.eTA,p.etj,gr.etj,false)+
++          detRow('PAT-R',s.patr.a,r.pRA,p.patr,gr.patr,false,s.patr.src,[20,200],s.patr.bad,true)+
++          detRow('NAPLAN Reading',s.nr.a,r.nRA,p.nr,gr.nr,true,s.nr.src,null,s.nr.bad,true)+
++          detRow('English TJ',s.etj.a,r.eTA,p.etj,gr.etj,false,null,null,null,true)+
+         '</tbody></table>'+
+       '</div>'+
+       '<div>'+
+@@ -1171,9 +1194,9 @@
+           '<th style="font-size:11px;font-weight:500;color:#7C3AED;padding-bottom:8px;padding-left:10px;">Previous</th>'+
+           '<th style="font-size:11px;font-weight:500;color:#CBD5E1;padding-bottom:8px;padding-left:10px;">Growth</th>'+
+         '</tr></thead><tbody>'+
+-          detRow('PAT-M',s.patm.a,r.pMA,p.patm,gr.patm,false)+
+-          detRow('NAPLAN Numeracy',s.nn.a,r.nNA,p.nn,gr.nn,true)+
+-          detRow('Maths TJ',s.mtj.a,r.mTA,p.mtj,gr.mtj,false)+
++          detRow('PAT-M',s.patm.a,r.pMA,p.patm,gr.patm,false,s.patm.src,[20,200],s.patm.bad,true)+
++          detRow('NAPLAN Numeracy',s.nn.a,r.nNA,p.nn,gr.nn,true,s.nn.src,null,s.nn.bad,true)+
++          detRow('Maths TJ',s.mtj.a,r.mTA,p.mtj,gr.mtj,false,null,null,null,true)+
+         '</tbody></table>'+
+       '</div>'+
+     '</div>';
