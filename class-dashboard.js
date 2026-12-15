@@ -2,6 +2,9 @@
 // Crusoe College | crusoeapps.github.io/compassaddons
 // 8 Dec 2026: GPA overall now takes the student's classes from their tasks AND their attendance summary,
 //          so classes with no learning tasks are included in the overall average.
+// 15 Dec 2026: Extra Curricular counts only events the student was marked present or late for,
+//          read from each event's roll (Attendance.svc/GetRollPackage). Unmarked or unreadable
+//          rolls are not counted and are reported in the cell.
 // 8 Dec 2026: Extra Curricular shows a warning that events are not yet checked for attendance.
 // Updated: 8 December 2026 (tasks and GPA read the Semester 2 timetable; calendar month-by-month fallback)
 // 8 Dec 2026: learning tasks come from the current Compass timetable cycle, never a Step Up
@@ -293,7 +296,7 @@ var headers = {
   'GPA':             'Grade Point Average (1–4): the average of each class average on the latest Progress Report (the grid Performance Avg.). 1=2.5 or lower, 2=above 2.5, 3=above 3.5, 4=3.75 or higher.',
   'Attendance':      'Overall attendance across all classes. 1=≤90%, 2=>90%, 3=>95%, 4=>98%.',
   'Behaviour':       "Behaviour & conduct (1–4) across ALL classes. Based on: Detention, Suspension, Attitude/Behaviour, Out of Class, REAL Behaviour Not Shown, Non Negotiable Behaviour, and REAL Commendation. Marked 'this class only' when Compass won't return the student's whole Chronicle.",
-  'Extra Curricular':'Events this year in the counted groups: Excursion, Incursion, Camp, Sport, Performance/arts, Leadership/student voice (1=none, 2=one, 3=two–three, 4=four+). Falls back to the attendance Events count if the calendar can\'t load.',
+  'Extra Curricular':'Events this year the student was marked present or late for, in the counted groups: Excursion, Incursion, Camp, Sport, Performance/arts, Leadership/student voice (1=none, 2=one, 3=two–three, 4=four+). Events whose roll is not marked are not counted. Falls back to the attendance summary if the calendar can\'t load.',
   'Total /20':       'Sum of all five scores. 19–20=Completion with Commendation, 12–18=Completion, 7–11=Participation, <7=Enrolment. Year 10: the Year 10 Graduation Rubric S2 result out of 24 (includes Work Experience): 23–24=Commendation, 16–22=Graduation, 11–15=Participation, 5–10=Enrolment. Flagged when a student has pending tasks, as the score may change.'
 }
 
@@ -990,26 +993,31 @@ function renderExtraCurricular(user) {
   var el = $('.dash' + user + ' .extra-curricular')
   var score
   if (st.calendarReady) {
+    // Only events the student was marked present or late for (st.attendedGroups).
     var counted = 0, countedParts = [], otherParts = []
+    Object.keys(st.attendedGroups).sort(function(a, b) { return st.attendedGroups[b] - st.attendedGroups[a] }).forEach(function(g) {
+      counted += st.attendedGroups[g]; countedParts.push(g + ' ' + st.attendedGroups[g])
+    })
     Object.keys(st.groups).sort(function(a, b) { return st.groups[b] - st.groups[a] }).forEach(function(g) {
-      if (COUNTED_EVENT_GROUPS.indexOf(g) >= 0) { counted += st.groups[g]; countedParts.push(g + ' ' + st.groups[g]) }
-      else otherParts.push(g + ' ' + st.groups[g])
+      if (COUNTED_EVENT_GROUPS.indexOf(g) < 0) otherParts.push(g + ' ' + st.groups[g])
     })
     score = scoreFromThresholds(counted, [[4, 4], [2, 3], [1, 2]])
     el.empty()
     el.append(scoreBadge(score))
-    el.append($('<span>').addClass('detail-text').text(counted + ' counted event' + (counted !== 1 ? 's' : '') + (countedParts.length ? ' (' + countedParts.join(', ') + ')' : '')))
-    // Interim (Dec 2026): the calendar lists events, not whether the student was marked present,
-    // so this count can include events the student missed. Remove when attendance is checked.
-    el.append($('<span>').addClass('detail-text-warning').text('\u26A0 Not checked for attendance: may include events not attended').attr('title', 'The calendar lists the events a student is invited to. Whether they were marked present is not checked yet, so treat this score as the most it could be.'))
+    el.append($('<span>').addClass('detail-text').text(counted + ' event' + (counted !== 1 ? 's' : '') + ' attended' + (countedParts.length ? ' (' + countedParts.join(', ') + ')' : '')))
+    if (st.unknownRolls) {
+      el.append($('<span>').addClass('detail-text-warning').text(st.unknownRolls + ' event roll' + (st.unknownRolls !== 1 ? 's' : '') + ' not marked or not readable')
+        .attr('title', 'These events are in a counted group but their roll could not be checked, so they are not counted. If the roll gets marked, run the calculator again.'))
+    }
     if (otherParts.length) el.append($('<span>').addClass('ec-calendar').text('Not counted: ' + otherParts.join(', ')))
-    if (st.eventsRow) el.append($('<span>').addClass('ec-calendar').text('Attendance summary, Events row: ' + st.eventsRow))
   } else if (st.calendarFailed && st.attendanceReady) {
+    // The meaning of the summary's numbers is not confirmed yet: label it.
     score = scoreFromThresholds(st.attended, [[4, 4], [2, 3], [1, 2]])
     el.empty()
     el.append(scoreBadge(score))
-    el.append($('<span>').addClass('detail-text').text(st.attended + ' event' + (st.attended !== 1 ? 's' : '') + ' attended (attendance count)'))
-    el.append($('<span>').addClass('detail-text-warning').text('Calendar unavailable (' + st.calendarFailed + '): groups not checked'))
+    el.append($('<span>').addClass('detail-text').text(st.attended + ' event' + (st.attended !== 1 ? 's' : '') + ' (from attendance summary, not yet confirmed)'))
+    el.append($('<span>').addClass('detail-text-warning').text('Calendar unavailable (' + st.calendarFailed + '): rolls not checked'))
+    if (st.eventsRow) el.append($('<span>').addClass('ec-calendar').text('Attendance summary, Events row: ' + st.eventsRow))
   } else {
     return // wait for the calendar (or for attendance, if the calendar failed)
   }
@@ -1102,10 +1110,82 @@ function eventFieldsText() {
     var vals = eventFieldInfo.flagged[k]
     lines.push(k + ' = ' + Object.keys(vals).map(function(v) { return JSON.stringify(v) + ' x' + vals[v] }).join(', '))
   })
+  lines.push('Event rolls read: ' + rollInfo.read + ', could not be read: ' + rollInfo.failed + ', student not found on a roll: ' + rollInfo.unmatched)
+  lines.push('Roll fields: ' + Object.keys(rollInfo.keys).sort().join(', '))
+  lines.push('Roll status codes (s): ' + Object.keys(rollInfo.codes).sort().map(function(c) { return c + ' x' + rollInfo.codes[c] }).join(', ') +
+    '   (counted as attended: ' + Object.keys(ROLL_ATTENDED).map(function(c) { return c + ' = ' + ROLL_ATTENDED[c] }).join(', ') + ')')
   return lines.join('\n')
 }
 
-var classEventGroups = {} // "type | group" -> { students: {uid:1}, titles: {title:count} }
+// ── Event rolls (attendance) ──────────────────────────────────────────────────
+// Each event session has a roll: Attendance.svc/GetRollPackage { instanceId } ->
+// d.data.rollData[], one row per student with status s (as read by guess-who.js
+// and lesson-presenter.js). Present = 1 (lesson-presenter.js); late = 4 (from the
+// AttendanceV2 codes in attendance-class.js; NOT yet confirmed for rolls: check
+// the status codes in the "Event fields" panel). Anything else is not attended.
+var ROLL_ATTENDED = { 1: 'present', 4: 'late' }
+// Which field on a roll row holds the student's id is not confirmed: any of these
+// matching the student counts; if none match, the event is not counted.
+var ROLL_ID_FIELDS = ['uid', 'userId', 'id', 'ui', 'studentId', 'u']
+var rollCache = {}, rollQueue = [], rollRunning = 0, ROLL_MAX = 4
+var rollInfo = { read: 0, failed: 0, keys: {}, codes: {}, unmatched: 0 }   // diagnostics, no names
+
+function noteRollRow(r) {
+  Object.keys(r || {}).forEach(function(k) { rollInfo.keys[k] = (rollInfo.keys[k] || 0) + 1 })
+  var code = r && r.s != null ? String(r.s) : '(none)'
+  rollInfo.codes[code] = (rollInfo.codes[code] || 0) + 1
+}
+function pumpRolls() {
+  while (rollRunning < ROLL_MAX && rollQueue.length) {
+    rollRunning++
+    rollQueue.shift()(function() { rollRunning--; pumpRolls() })
+  }
+}
+// One request per event session, shared by every student in the class.
+// Resolves with the roll rows, or null if the roll could not be read.
+function getRoll(instanceId) {
+  if (rollCache[instanceId]) return rollCache[instanceId]
+  var d = $.Deferred()
+  rollCache[instanceId] = d.promise()
+  rollQueue.push(function(done) {
+    compassPost('/Services/Attendance.svc/GetRollPackage', { instanceId: instanceId }, {})
+      .done(function(r) {
+        var rows = r && r.d && r.d.data && r.d.data.rollData
+        if (Array.isArray(rows)) { rollInfo.read++; rows.forEach(noteRollRow); d.resolve(rows) }
+        else { rollInfo.failed++; d.resolve(null) }
+      })
+      .fail(function() { rollInfo.failed++; d.resolve(null) })
+      .always(done)
+  })
+  pumpRolls()
+  return d.promise()
+}
+function rollRowFor(rows, user) {
+  return rows.filter(function(r) {
+    return ROLL_ID_FIELDS.some(function(k) { return r[k] != null && String(r[k]) === String(user) })
+  })[0]
+}
+// 'attended' if present or late on ANY of the event's sessions (a multi-day event
+// counts once); 'missed' if a roll shows them not attending and none shows them
+// attending; 'unknown' if no roll could be read, marked or matched to the student.
+function eventAttendance(instanceIds, user) {
+  var out = $.Deferred(), i = 0, missed = false
+  function next() {
+    if (i >= instanceIds.length) { out.resolve(missed ? 'missed' : 'unknown'); return }
+    getRoll(instanceIds[i++]).done(function(rows) {
+      if (!rows) return next()
+      var row = rollRowFor(rows, user)
+      if (!row) { rollInfo.unmatched++; return next() }
+      if (ROLL_ATTENDED[row.s]) { out.resolve('attended'); return }
+      if (row.s != null && row.s !== 0 && row.s !== '0') missed = true   // 0 / blank = roll not marked
+      next()
+    })
+  }
+  next()
+  return out.promise()
+}
+
+var classEventGroups = {} // "type | group" -> { students: {uid:1}, titles: {title:count}, attended: n }
 
 function loadEventGroups(user) {
   getUserEventsWithFallback(user).done(function(r) {
@@ -1113,7 +1193,7 @@ function loadEventGroups(user) {
       var list = r && r.d
       if (list && !Array.isArray(list)) list = list.data || list.events || []
       if (!Array.isArray(list)) list = []
-      var now = Date.now(), seen = {}, counts = {}, total = 0
+      var now = Date.now(), seen = {}, counts = {}, total = 0, events = []
       list.forEach(function(e) {
         // Skip normal timetabled lessons (activityType 1 = class) and anything not yet started.
         if (e.activityType === 1) return
@@ -1123,13 +1203,20 @@ function loadEventGroups(user) {
         var title = String(e.title || e.longTitleWithoutTime || e.longTitle || '').trim()
         // A multi-day event appears once per day: count it once.
         var key = (e.activityId != null ? e.activityId : '') + '|' + title
-        if (seen[key]) return
-        seen[key] = 1
+        if (seen[key]) {
+          // Another day of the same event: keep its session so its roll can be checked too.
+          if (e.instanceId && seen[key].instances.indexOf(e.instanceId) < 0) seen[key].instances.push(e.instanceId)
+          return
+        }
+        seen[key] = { instances: e.instanceId ? [e.instanceId] : [] }
         var type = String(e.activityTypeName || ('Type ' + e.activityType)).trim()
         var excluded = EXCLUDED_ACTIVITY_TYPES.indexOf(Number(e.activityType)) >= 0
         if (excluded) excludedTypeLabels[type] = true
         // Excluded types get their own group so they never reach the count.
         var group = type + ' | ' + (excluded ? 'Type ' + e.activityType + ' (excluded)' : eventKeywordGroup(title))
+        seen[key].group = group
+        seen[key].counted = !excluded && COUNTED_EVENT_GROUPS.indexOf(group.split(' | ')[1]) >= 0
+        events.push(seen[key])
         counts[group] = (counts[group] || 0) + 1
         total++
         var cg = classEventGroups[group] || (classEventGroups[group] = { students: {}, titles: {} })
@@ -1141,9 +1228,26 @@ function loadEventGroups(user) {
       Object.keys(counts).forEach(function(g) { var k = g.split(' | ')[1]; byGroup[k] = (byGroup[k] || 0) + counts[g] })
       var st = ecState(user)
       st.groups = byGroup
-      st.calendarReady = true
-      renderExtraCurricular(user)
-      renderEventGroupSummary()
+      // Check the roll of every event in a counted group (other groups never count).
+      var toCheck = events.filter(function(ev) { return ev.counted })
+      if (toCheck.length) $('.dash' + user + ' .extra-curricular').empty().append($('<span>').addClass('detail-text').text('Checking ' + toCheck.length + ' event roll' + (toCheck.length !== 1 ? 's' : '') + '…'))
+      var attendedGroups = {}, unknownRolls = 0
+      var checks = toCheck.map(function(ev) {
+        return eventAttendance(ev.instances, user).done(function(result) {
+          if (result === 'attended') {
+            var g = ev.group.split(' | ')[1]
+            attendedGroups[g] = (attendedGroups[g] || 0) + 1
+            classEventGroups[ev.group].attended = (classEventGroups[ev.group].attended || 0) + 1
+          } else if (result === 'unknown') unknownRolls++
+        })
+      })
+      $.when.apply($, checks).always(function() {
+        st.attendedGroups = attendedGroups
+        st.unknownRolls = unknownRolls
+        st.calendarReady = true
+        renderExtraCurricular(user)
+        renderEventGroupSummary()
+      })
     } catch (e) {
       if (window.console) console.error('[Rubric Calculator] calendar events not understood for user ' + user, e)
       ecState(user).calendarFailed = 'unexpected data'
@@ -1166,13 +1270,14 @@ function renderEventGroupSummary() {
   var box = $('#event-groups').empty()
   box.append($('<h3>').text('Event groups found for this class (calendar, 1 Jan to today)'))
   var t = $('<table>').appendTo(box)
-  t.append($('<tr>').append($('<th>').text('Compass type'), $('<th>').text('Group'), $('<th>').text('Counts?'), $('<th>').text('Different events'), $('<th>').text('Students'), $('<th>').text('Examples')))
+  t.append($('<tr>').append($('<th>').text('Compass type'), $('<th>').text('Group'), $('<th>').text('Counts?'), $('<th>').text('Different events'), $('<th>').text('Students'), $('<th>').text('Attended'), $('<th>').text('Examples')))
   groups.forEach(function(g) {
     var cg = classEventGroups[g], titles = Object.keys(cg.titles).sort(function(a, b) { return cg.titles[b] - cg.titles[a] })
     t.append($('<tr>').append(
       $('<td>').text(g.split(' | ')[0]), $('<td>').text(g.split(' | ')[1]),
       $('<td>').text(!excludedTypeLabels[g.split(' | ')[0]] && COUNTED_EVENT_GROUPS.indexOf(g.split(' | ')[1]) >= 0 ? 'Yes' : 'No'),
       $('<td>').text(titles.length), $('<td>').text(Object.keys(cg.students).length),
+      $('<td>').text(!excludedTypeLabels[g.split(' | ')[0]] && COUNTED_EVENT_GROUPS.indexOf(g.split(' | ')[1]) >= 0 ? (cg.attended || 0) : 'not checked'),
       $('<td>').text(titles.slice(0, 5).join('; ') + (titles.length > 5 ? '; …' : ''))))
   })
   // For checking attendance on events: which fields does the calendar give us?
