@@ -369,7 +369,7 @@
       phaseEnd('discovery');
       raw.classes = classes;
       if (statusCb) statusCb(0, classes.length);
-      var seen = {}, pending = [], chunkNo = 0, chunkJobs = [], done = 0, budget = { n: SPLIT_BUDGET, ok: 0, fail: 0 }, patBudget = { n: SPLIT_BUDGET, ok: 0, fail: 0 };
+      var seen = {}, chunkNo = 0, chunkJobs = [], done = 0, budget = { n: SPLIT_BUDGET, ok: 0, fail: 0 }, patBudget = { n: SPLIT_BUDGET, ok: 0, fail: 0 };
       function launchChunk(ids) {
         var k = pad3(chunkNo++);
         if (!metrics.marks.results) phaseStart('results');
@@ -382,18 +382,16 @@
             function (e, n) { raw.failures.push({ type: 'pat_naplan', activityCode: '(' + n + ' students)', error: e }); }, patBudget));
         }
       }
-      function flush(final) {
-        while (pending.length >= USER_CHUNK || (final && pending.length)) launchChunk(pending.splice(0, USER_CHUNK));
-      }
 
       phaseStart('enrolments');
       var enrolJobs = classes.map(function (cls) {
         return queueTask(function () { return getEnrolments(cls.activityId); }).then(function (resp) {
+          var fresh = [];   // new students of THIS class only: Compass 404s mixed-class batches, per-class requests are known good
           (resp.d || []).forEach(function (row) {
             raw.enrolRows.push(row);
-            if (row.uid !== undefined && row.uid !== null && !seen[row.uid]) { seen[row.uid] = true; pending.push(row.uid); }
+            if (row.uid !== undefined && row.uid !== null && !seen[row.uid]) { seen[row.uid] = true; fresh.push(row.uid); }
           });
-          flush(false);
+          while (fresh.length) launchChunk(fresh.splice(0, USER_CHUNK));
         }).catch(function (e) {
           raw.failures.push({ type: 'enrolments', activityCode: cls.activityCode, error: e });
         }).then(function () { done++; if (statusCb) statusCb(done, classes.length); });
@@ -409,7 +407,6 @@
 
       return Promise.all(enrolJobs).then(function () {
         phaseEnd('enrolments');
-        flush(true);
         return Promise.all(chunkJobs);
       }).then(function () {
         phaseEnd('results');
